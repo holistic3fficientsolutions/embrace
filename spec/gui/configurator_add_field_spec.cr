@@ -1,3 +1,5 @@
+require "spec"
+require "../../spec/spec_helper"
 require "./support/embrace_ui"
 
 # A field can be added where a field is acted on - the configurator: its table menu (on a table row, or on the table

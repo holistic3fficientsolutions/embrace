@@ -1,10 +1,11 @@
 require "spec"
 require "../../spec/spec_helper"
 require "../../src/gui/embrace"
-require "../../src/debug-helper"
+require "../support/table_helpers"
 require "../../src/constants"
 require "crymble-ui/testing/test_renderer"
 require "./support/fixtures"
+require "./support/embrace_ui"
 
 include Persistency
 
@@ -49,7 +50,7 @@ describe "History changes summary — tristate" do
         shape = app.shapes.first
         tri = app.find("changes_check_all_#{shape.id}").not_nil!.as(CrymbleUI::Checkbox)
         tri.check_state.should eq(CrymbleUI::CheckState::Checked)
-        tri.trigger_click
+        EmbraceUI.new(app, renderer: renderer).click(tri.id.not_nil!) # as a user does: the section opened first
         app.request_rebuild
         renderer.settle_rendering(app)
 
@@ -78,7 +79,7 @@ describe "History changes summary — tristate" do
         renderer.settle_rendering(app)
         tri = app.find("changes_check_all_#{shape.id}").not_nil!.as(CrymbleUI::Checkbox)
         tri.check_state.should eq(CrymbleUI::CheckState::Unchecked)
-        tri.trigger_click
+        EmbraceUI.new(app, renderer: renderer).click(tri.id.not_nil!) # as a user does: the section opened first
         app.request_rebuild
         renderer.settle_rendering(app)
 
@@ -97,11 +98,45 @@ describe "History changes summary — tristate" do
         renderer.settle_rendering(app)
         tri = app.find("changes_check_all_#{shape.id}").not_nil!.as(CrymbleUI::Checkbox)
         tri.check_state.should eq(CrymbleUI::CheckState::Indeterminate)
-        tri.trigger_click
+        EmbraceUI.new(app, renderer: renderer).click(tri.id.not_nil!) # as a user does: the section opened first
         app.request_rebuild
         renderer.settle_rendering(app)
 
         # "Commit all" → every row checked → @commit_deferred clear for this shape
         app.@commit_deferred.any? { |sid, _| sid == shape.id }.should be_false
+    end
+end
+
+# The commit selection is the Shape's: it ends with the Shape, as its cut does. A Shape's id is "shape_<object_id>",
+# an address a later Shape can be given, which would open with the closed one's tables deferred.
+describe "History changes summary — a closed Shape's selection" do
+    {"its title bar", "the Shape menu"}.each do |how|
+        it "is gone when the Shape closes through #{how}" do
+            app, _hash = make_multi_table_app
+            ui = EmbraceUI.new(app)
+            shape = app.shapes.first
+            ui.click("changes_check_all_#{shape.id}") # defer every changed table, as a user does
+            app.@commit_deferred.any? { |sid, _| sid == shape.id }.should be_true
+            if how == "its title bar"
+                ui.find(shape.id).as(CrymbleUI::WindowPanel).close
+                ui.renderer.settle_rendering(app)
+            else
+                ui.shape_menu(shape, :close)
+            end
+            app.shapes.should_not contain(shape)
+            app.@commit_deferred.any? { |sid, _| sid == shape.id }.should be_false
+        end
+    end
+
+    it "is gone when a new document replaces the Shapes" do
+        app, _hash = make_multi_table_app
+        ui = EmbraceUI.new(app)
+        shape = app.shapes.first
+        ui.click("changes_check_all_#{shape.id}")
+        app.@commit_deferred.empty?.should be_false
+        ui.menu(:file_new_empty)
+        ui.questions.each { |q| ui.answer(q, :ok) } # the unsaved changes, if asked about
+        app.shapes.should_not contain(shape)
+        app.@commit_deferred.empty?.should be_true
     end
 end

@@ -2,7 +2,7 @@ require "spec"
 require "../../spec/spec_helper"
 require "../../src/gui/embrace"
 require "../../src/gui/cell"
-require "../../src/debug-helper"
+require "../support/table_helpers"
 require "../../src/constants"
 require "crymble-ui/testing/test_renderer"
 require "./support/fixtures"
@@ -12,12 +12,12 @@ include Persistency
 # A keystroke into an OPEN cell editor must not rebuild the pivot hierarchy.
 #
 # `Table::Lazy::Pivot::Hierarchic#update` rebuilds the WHOLE hierarchy — parse_fieldlist, the
-# tree, calc_offsets, calc_projections — whenever `@parent.version + @fields.version` differs
-# from the cached `@version`. That walk is O(total rows). The pivot caches exactly ONE version,
-# but the sum is CONTEXT-DEPENDENT: the same pivot object reports one version inside
-# `with_shape_context` and a different one outside it (measured: 51362 vs 51364). So a read on
-# one side of that boundary followed by a read on the other invalidates the cache and rebuilds
-# everything — to a state it already had. Nothing in the data changed.
+# tree, calc_offsets, calc_projections — an O(total rows) walk. It once did so whenever
+# `@parent.version + @fields.version` differed from the cached `@version`, a sum that was
+# CONTEXT-DEPENDENT: the same pivot object reported one version inside `with_shape_context`
+# and a different one outside it (measured: 51362 vs 51364). So a read on one side of that
+# boundary followed by a read on the other invalidated the cache and rebuilt everything — to a
+# state it already had. Nothing in the data changed.
 #
 # Field report (2026-09-18): "every keystroke is slow; with --release, press-and-hold stalls,
 # but press-and-hold BACKSPACE doesn't". Measured in --release at 2561 rows: a typed character

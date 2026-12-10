@@ -12,8 +12,8 @@ private def ref2rankvalue(arg)
 end
 
 describe VirtualTable do
-    # A version read derives nothing: a persistency write makes the table stale, the version read rebuilds nothing,
-    # the next DATA read rebuilds once - under exactly the version read before it.
+    # A version read derives nothing: a metadata write (a record added) makes the table stale, the version read
+    # rebuilds nothing, the next DATA read rebuilds once - under exactly the version read before it.
     it "reads its version without rebuilding, and rebuilds once on the next data read" do
         l = Persistency::Default.new
         table = l.add_table("mytable")
@@ -24,15 +24,71 @@ describe VirtualTable do
         c.toggle_select(c.tree)
         t = c.run
         t.size # built
-        l.set_value(person, rec1, "Anna") # stale - written past the table
-        rebuilds = Table::VirtualTable::VirtualTable.rebuild_count
+        l.add_record(table) # stale - a record added past the table
+        rebuilds = t.builds
         v = t.version
-        Table::VirtualTable::VirtualTable.rebuild_count.should eq(rebuilds) # the read rebuilt nothing
+        t.builds.should eq(rebuilds) # the read rebuilt nothing
         t.size
-        Table::VirtualTable::VirtualTable.rebuild_count.should eq(rebuilds + 1) # the data read did, once
+        t.builds.should eq(rebuilds + 1) # the data read did, once
         t.version.should eq(v)
         t.size
-        Table::VirtualTable::VirtualTable.rebuild_count.should eq(rebuilds + 1)
+        t.builds.should eq(rebuilds + 1)
+    end
+    # A value write patches the table: its version moves at once, and nothing re-derives - not at the version read,
+    # not at the data reads, which serve the written value.
+    it "takes a value write as a patch: its version moves, and nothing rebuilds" do
+        l = Persistency::Default.new
+        table = l.add_table("mytable")
+        person = l.add_field(table, "person")
+        rec1 = l.add_record(table)
+        l.set_value(person, rec1, "Anton")
+        c = Configurator(Cell,BaseCell).new(l, table)
+        c.toggle_select(c.tree)
+        t = c.run
+        col = (0...t.size[1]).find! { |ci| t.hyperplane_get_name(1, [0, ci]) == "person" } # built
+        v = t.version
+        rebuilds = t.builds
+        l.set_value(person, rec1, "Anna")
+        t.version.should_not eq(v)
+        t.builds.should eq(rebuilds)
+        t[[0, col]].should eq("Anna")
+        t.builds.should eq(rebuilds) # the written value served without a rebuild
+    end
+    # A write the store refuses leaves the table showing what is stored: the table stores first and patches after (a
+    # table on a read-only window - a Shape showing changes - is refused by the store).
+    it "shows the stored value after a write the store refused" do
+        l = Persistency::Default.new
+        table = l.add_table("mytable")
+        person = l.add_field(table, "person")
+        rec1 = l.add_record(table)
+        l.set_value(person, rec1, "Anton")
+        c = l.with_context(l.context.read_only_clone("read-only here")) { Configurator(Cell,BaseCell).new(l, table) }
+        c.toggle_select(c.tree)
+        t = c.run
+        col = (0...t.size[1]).find! { |ci| t.hyperplane_get_name(1, [0, ci]) == "person" }
+        expect_raises(ConditionsNotMet, "read-only here") { t[[0, col]] = "Anna" }
+        t[[0, col]].should eq("Anton")
+    end
+    # What a rebuild rests on, noted where it reads: a field it only shows is a VALUE read (its column in the main
+    # query); a reference field, and the field its references show, are STRUCTURE.
+    it "notes what its rebuild read: a shown field as a value, a reference and what it shows as structure" do
+        l = Persistency::Default.new
+        cities = l.add_table("Cities")
+        city = l.add_field(cities, "city")
+        people = l.add_table("People")
+        name = l.add_field(people, "name")
+        home = l.add_field(people, "home", city)
+        graz = l.add_record(cities)
+        l.set_value(city, graz, "Graz")
+        al = l.add_record(people)
+        l.set_value(name, al, "Al")
+        l.set_value(home, al, graz)
+        c = Configurator(Cell,BaseCell).new(l, people)
+        c.toggle_select(c.tree)
+        t = c.run
+        reads = l.capture_reads { t.size }
+        {reads[name]?, reads[home]?, reads[city]?}.should eq({Persistency::Role::Value, Persistency::Role::Structure,
+                                                              Persistency::Role::Structure})
     end
     it "checking whole table selection and checking dereferencing" do
         l = Persistency::Default.new
@@ -621,7 +677,7 @@ describe VirtualTable do
     it "references to references" do
         l = Persistency::Default.new
         hash = Hash(String, FieldLID|TableLID|RecordLID).new
-        expect_raises(Exception) do # we disallow references to references
+        expect_raises(CrymbleUI::InvariantViolation) do # we disallow references to references
             help = TableReader(Persistency::Default,Persistency::Cell).new(l, hash)
             help << <<-EOT
                 cities1

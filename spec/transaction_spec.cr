@@ -1,7 +1,7 @@
 require "spec"
 require "./spec_helper"
 require "../src/persistency"
-require "../src/debug-helper"
+require "./support/table_helpers"
 
 include Persistency
 
@@ -50,15 +50,39 @@ describe "Persistency#transaction, on a raise" do
         p.meta_version.should be > seen.max
     end
 
-    it "keeps a nested inner rollback's versions moving forward under an outer success" do
+    # A transaction inside another is part of it - one clone, the outer one's: an inner refusal ends the outer one,
+    # and the versions still move past every one seen inside
+    it "ends the outer transaction on a nested refusal, its versions moving forward" do
         p, f, r = document
         inner = 0
-        p.transaction do
-            refuse(p) { p.set_value(f, r, "inner"); inner = p.version }
+        refuse(p) do
             p.set_value(f, r, "outer")
+            p.transaction { p.set_value(f, r, "inner"); inner = p.version; raise ConditionsNotMet.new("refused") }
         end
-        p.get_value(f, r).should eq("outer")
+        p.get_value(f, r).should eq("one")
         p.version.should be > inner
+    end
+
+    it "refuses an outer transaction whose caller rescued a nested refusal and went on (it would keep its writes)" do
+        p, f, r = document
+        expect_raises(CrymbleUI::InvariantViolation) do
+            p.transaction do
+                refuse(p) { p.set_value(f, r, "inner") }
+                p.set_value(f, r, "outer")
+            end
+        end
+        p.get_value(f, r).should eq("one")
+    end
+
+    it "takes one clone of the store for a transaction and the ones inside it" do
+        p, f, r = document
+        snapshots = Persistency::Backend::Memory.snapshots
+        p.transaction do
+            p.set_value(f, r, "outer")
+            p.transaction { p.set_value(f, r, "inner") }
+        end
+        p.get_value(f, r).should eq("inner")
+        Persistency::Backend::Memory.snapshots.should eq(snapshots + 1)
     end
 
     it "restores the active context's commit position - and raises the context's version" do

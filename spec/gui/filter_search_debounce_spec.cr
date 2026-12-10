@@ -21,7 +21,7 @@ private def make_filtered_app : EmbraceApp
     east | widget
   EOT
   shape = app.shapes.first
-  shape.filter_add(0, Set{"north".as(Cell)}) # activate a filter → the search box appears
+  shape.filter_add(shape.column_id(0), Set{"north".as(Cell)}) # activate a filter → the search box appears
   app
 end
 
@@ -31,7 +31,7 @@ describe "filter-search debounce" do
     renderer = CrymbleUI::Testing::TestRenderer.new(1400, 900)
     renderer.settle_rendering(app)
     shape = app.shapes.first
-    ti = app.find("filter_search_0_#{shape.id}").not_nil!.as(CrymbleUI::TextInput)
+    ti = app.find("filter_search_#{shape.column_id(0)}_#{shape.id}").not_nil!.as(CrymbleUI::TextInput)
 
     before = app.build_count
     ti.on_text_input('n') # keystroke → on_change → debounce (was: request_rebuild = a full-app rebuild)

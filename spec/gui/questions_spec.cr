@@ -1,3 +1,5 @@
+require "spec"
+require "../../spec/spec_helper"
 require "./support/embrace_ui"
 
 # Questions (delete, overwrite, unsaved changes) are panels like any other - embrace has no modal dialogs: a user
@@ -42,6 +44,15 @@ private def reference?(ui : EmbraceUI, shape : ShapeState, table : String, field
     offers = ui.ui.enabled?("ctx_factor_in")
     ui.close_menu
     offers
+end
+
+# A Shape on Cities beside the others, where a Factor out's target is deleted while the dialog waits.
+private def delete_meanwhile(ui : EmbraceUI, & : ShapeState ->) : Nil
+    ui.menu(:view_new_shape)
+    other = ui.app.shapes.last
+    ui.ui.type("tablepick_#{other.id}", "Cities")
+    ui.ui.press("Enter")
+    yield other
 end
 
 describe "questions" do
@@ -260,6 +271,98 @@ describe "questions" do
         end
     end
 
+    # Enter in Factor out does what its Ok does: factors out once a target table and field are picked, and nothing
+    # while Ok is greyed - the dialog stays open for a target to be picked. A button holding the keyboard takes Enter.
+    describe "Factor out, Enter" do
+        it "does nothing before a target is picked, and the dialog stays open" do
+            ui = EmbraceUI.tables(CITIES_AND_PEOPLE, open: "People")
+            shape = ui.shape("People")
+            ui.right_click ui.configurator_field(shape, "People", "City")
+            ui.context_menu :factor_out
+            ui.dialog(:factor_out) do |d|
+                ui.ui.enabled?(d.part(:ok)).should be_false # precondition: no target yet
+                d.press :table, "Enter" # before: the dialog closed, nothing factored out
+            end
+            ui.dialog(:factor_out) { } # still open
+            reference?(ui, shape, "People", "City").should be_false
+            ui.renderer.exceptions_caught.should eq 0
+        end
+
+        it "does nothing once its target table was deleted meanwhile; a table made in it then takes the field" do
+            ui = EmbraceUI.tables(CITIES_AND_PEOPLE, open: "People")
+            shape = ui.shape("People")
+            dialog = ui.factor_out(shape, "People", "City", "Cities", "City")
+            delete_meanwhile(ui) do |other|
+                ui.ask_delete_table(other, "Cities")
+                ui.answer("table 'Cities'", :ok)
+            end
+            ui.bring_forward(dialog) # as a user does: the new Shape covers it
+            ui.ui.text(dialog.part(:table)).should eq("(no table)") # what the user sees, and Ok greyed
+            ui.ui.enabled?(dialog.part(:ok)).should be_false
+            ui.ui.press("Enter") # before: the dialog closed, nothing factored out
+            ui.dialog(:factor_out) { } # still open
+            reference?(ui, shape, "People", "City").should be_false
+            dialog.click :addtable
+            ui.dialog(:create) { |c| c.fill :name, "Towns"; c.click :ok }
+            dialog.click :addfield
+            ui.dialog(:create) { |c| c.fill :name, "Town"; c.click :ok }
+            dialog.press :field, "Enter" # the keyboard went back to Add field... (parked); put on the list by hand
+            expect_raises(ArgumentError, /no single :factor_out dialog/) { ui.dialog(:factor_out) { } } # closed
+            ui.expand(shape, "People", "City")
+            ui.configurator_field(shape, "People", "City", "Towns", "Town") # the reference goes there
+            ui.renderer.exceptions_caught.should eq 0
+        end
+
+        it "does nothing once its target field was deleted meanwhile; a field added to that table then takes it" do
+            ui = EmbraceUI.tables(CITIES_AND_PEOPLE, open: "People")
+            shape = ui.shape("People")
+            dialog = ui.factor_out(shape, "People", "City", "Cities", "City")
+            delete_meanwhile(ui) do |other|
+                ui.ask_delete_field(other, "Cities", "City")
+                ui.answer("field 'City'", :ok)
+            end
+            ui.bring_forward(dialog)
+            ui.ui.text(dialog.part(:table)).should eq("Cities") # the table stays picked
+            ui.ui.text(dialog.part(:field)).should eq("(no field)")
+            ui.ui.enabled?(dialog.part(:ok)).should be_false
+            ui.ui.press("Enter") # before: the dialog closed, nothing factored out
+            ui.dialog(:factor_out) { } # still open
+            reference?(ui, shape, "People", "City").should be_false
+            dialog.click :addfield
+            ui.dialog(:create) { |c| c.fill :name, "Name"; c.click :ok }
+            dialog.press :field, "Enter" # the keyboard went back to Add field... (parked); put on the list by hand
+            expect_raises(ArgumentError, /no single :factor_out dialog/) { ui.dialog(:factor_out) { } } # closed
+            ui.expand(shape, "People", "City")
+            ui.configurator_field(shape, "People", "City", "Cities", "Name")
+            ui.renderer.exceptions_caught.should eq 0
+        end
+
+        # Guards (green before).
+        it "factors out like Ok once a target is picked" do
+            ui = EmbraceUI.tables(CITIES_AND_PEOPLE, open: "People")
+            shape = ui.shape("People")
+            ui.factor_out(shape, "People", "City", "Cities", "City")
+            ui.ui.press("Enter") # where the pick left the keyboard: the field list
+            expect_raises(ArgumentError, /no single :factor_out dialog/) { ui.dialog(:factor_out) { } } # closed
+            ui.expand(shape, "People", "City")
+            ui.configurator_field(shape, "People", "City", "Cities", "City")
+            ui.renderer.exceptions_caught.should eq 0
+        end
+
+        it "Enter on Cancel cancels, a target picked or not" do
+            ui = EmbraceUI.tables(CITIES_AND_PEOPLE, open: "People")
+            shape = ui.shape("People")
+            ui.factor_out(shape, "People", "City", "Cities", "City").press :cancel, "Enter" # Tab reaches it
+            expect_raises(ArgumentError, /no single :factor_out dialog/) { ui.dialog(:factor_out) { } } # closed
+            reference?(ui, shape, "People", "City").should be_false
+            ui.right_click ui.configurator_field(shape, "People", "City")
+            ui.context_menu :factor_out
+            ui.dialog(:factor_out) { |d| d.press :cancel, "Enter" }
+            expect_raises(ArgumentError, /no single :factor_out dialog/) { ui.dialog(:factor_out) { } }
+            ui.renderer.exceptions_caught.should eq 0
+        end
+    end
+
     describe "the keyboard" do
         it "Cancel on one question leaves the other answerable" do
             ui = EmbraceUI.tables(PEOPLE)
@@ -296,14 +399,18 @@ describe "questions" do
             ui.questions.size.should eq 1
         end
 
-        it "answering the front one of two hands the keyboard back to the Shape's grid" do
+        # The keyboard goes back to the Shape's widget that last held it (WindowPanel#last_focus_id): the configurator
+        # row the question was asked from, in the section the user opened to reach it. (While a collapsed section's
+        # rows could be acted on unseen, the row was no Tab stop and the keyboard fell back to the grid, the Shape's
+        # home.)
+        it "answering the front one of two hands the keyboard back to the Shape, where it was" do
             ui = EmbraceUI.tables(PEOPLE)
             shape = ui.shape("People")
             ui.ask_delete_field(shape, "People", "City")
             ui.ui.press_title shape.id # the older question behind the Shape
             ui.ask_delete_field(shape, "People", "Name")
             ui.answer("field 'Name'", :cancel)
-            ui.ui.focused_id.should eq(ui.grid(shape))
+            ui.ui.focused_id.should eq(ui.configurator_field(shape, "People", "Name"))
         end
     end
 end

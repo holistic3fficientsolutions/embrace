@@ -2,7 +2,7 @@ require "spec"
 require "../../spec/spec_helper"
 require "../../src/gui/embrace"
 require "../../src/gui/cell"
-require "../../src/debug-helper"
+require "../support/table_helpers"
 require "../../src/constants"
 require "crymble-ui/testing/test_renderer"
 require "./support/fixtures"
@@ -110,7 +110,7 @@ describe "multi-line cell values" do
       app.save_document(path).should be_true
       reloaded = EmbraceApp.new
       reloaded.load_document(path).should be_true
-      # Tables are enumerated through the meta table, the same way debug-helper does.
+      # Tables are enumerated through the meta table, the same way TableWriter (spec/support/table_helpers.cr) does.
       tables = reloaded.persistency.get_table(MetaFieldLIDs::TableLastTable).map(&.[0].as(TableLID))
       found = tables.any? do |t|
         reloaded.persistency.get_field_lids(t).any? do |f|

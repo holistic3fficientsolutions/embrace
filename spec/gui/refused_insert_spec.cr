@@ -1,3 +1,5 @@
+require "spec"
+require "../../spec/spec_helper"
 require "./support/embrace_ui"
 
 # An Insert the data refuses leaves the Shape where it was. Here the Shape shows a column reached through a
@@ -81,7 +83,7 @@ describe "a keyboard shortcut the data refuses" do
         ui, shape = on_an_old_commit
         home = ui.cell_text(shape, 1, "Home")
         ui.press_on_cell(shape, 1, "Home", "Ctrl+T")
-        ui.status.should contain("Can only assign Reference to Reference") # before: silent
+        ui.status.should contain("A reference cell takes a record picked from its list, not a value") # before: silent
         ui.cell_text(shape, 1, "Home").should eq(home)
     end
 end

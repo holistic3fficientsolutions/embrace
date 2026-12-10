@@ -110,7 +110,6 @@ parent containing all rows in that cluster. This enables:
 | `get_table(index)` | Get the `Reduced` sub-table for any cell |
 | `get_clusters(index)` | Get `{column_index → {value, rank}}` for all headers at an index |
 | `get_index(clusters, is_leaf)` | Reverse lookup: clusters → grid index |
-| `get_siblings(index)` | All sibling header values at the same level |
 | `dig(index)` | (via `Hierarchic`) Drill down to the underlying table |
 | `rows` / `cols` | Sparse iterators over intersection cells |
 

@@ -193,13 +193,14 @@ class SimpleMatrixAdapter(T, U, V)
     include Interface::GUI::MatrixAdapter(T)
     include CrymbleUI::Widgets::VirtualMatrix::MatrixAdapter
 
-    @shape : ShapeState?
+    @shape : ShapeState
     # Fired after every write, with whether it was STRUCTURAL (announce_write's answer): the app
     # rebuilds either way, and lets input queued behind a per-cell write carry on meanwhile.
     property on_data_changed : Proc(Bool, Nil)?
-    # Told what a write the data refused said ("Can only assign Reference to Reference; ignoring command"): the app
-    # shows it. A refusal is not raised from a write bridge - an editor commit can run outside an event (a cell
-    # scrolled away, a rebuild), where nothing would catch it - and the write's bookkeeping must run either way.
+    # Told what a write the data refused said ("A reference cell takes a record picked from its list, not a value;
+    # ignoring command"): the app shows it. A refusal is not raised from a write bridge - an editor commit can run
+    # outside an event (a cell scrolled away, a rebuild), where nothing would catch it - and the write's bookkeeping
+    # must run either way.
     property on_refused : Proc(String, Nil)?
     # Called on every change typed, deleted or pasted into a cell - a text cell's editor (before anything is
     # written: the value commits later) or a reference cell's list filter (which changes no value; a pick
@@ -222,10 +223,10 @@ class SimpleMatrixAdapter(T, U, V)
     @highlight_timer_id : Int32? = nil
 
     def initialize(@matrix_rc : Table::Lazy::Pivot::Hierarchic(T, U, V), @persistency : Persistency::Default,
-                   @shape : ShapeState? = nil)
+                   @shape : ShapeState)
     end
 
-    # Swap underlying pivot (used when filter state changes so the VirtualMatrix
+    # Swap underlying pivot (used when the first filter is added or the last removed, so the VirtualMatrix
     # binding to this adapter stays stable across rebuilds).
     def matrix_rc=(new_rc : Table::Lazy::Pivot::Hierarchic(T, U, V)) : Nil
         @matrix_rc = new_rc
@@ -236,11 +237,7 @@ class SimpleMatrixAdapter(T, U, V)
     # which does not see the Shape's commits. Persistency#with_context takes it off the stack on every path, a
     # raise included: the write paths (cell_assign, cell_move) raise ConditionsNotMet by design.
     private def with_shape_context(&)
-        if shape = @shape
-            @persistency.with_context(shape.context) do
-                yield
-            end
-        else
+        @persistency.with_context(@shape.context) do
             yield
         end
     end
@@ -368,25 +365,24 @@ class SimpleMatrixAdapter(T, U, V)
             cell_text = display_string(value) # one source of truth for "what the user sees"
             # An EMPTY assignable cell arrives here too: `cell_read` maps Nil / NilDeadArea —
             # and everything else it does not name — to "", so every editable cell, empty or
-            # not, is one of the four constructions below. (A `when NilRecordStruct,
+            # not, is the one construction below. (A `when NilRecordStruct,
             # NilDeadAreaStruct, Nil` branch used to sit above this one; it was unreachable
             # for that reason and is gone.)
             ml = accepts_breaks
             # While the mode is on, the value being TYPED drives the cell's size. The
             # hook is attached unconditionally and the matrix decides — fit_cell_to_content is a
             # no-op unless auto-sizing is on, which keeps the flag in ONE place instead of two.
-            # Attached after construction via the setter, so the four-way construction below
-            # does not double.
+            # Attached after construction via the setter.
             fit_on_edit = ->(v : String, ev : CrymbleUI::TextInputEvent) {
-                # An edit of this cell began: its own branch, on a change only (Escape's Cancel is none).
+                # An edit of this cell began: its own branch, on a change only. Escape's Change (the
+                # value going back) follows the edit's own first one, so it starts nothing new.
                 @on_cell_edit.try &.call(row, col) if ev.change?
-                # Cancel as well as Change: Escape abandons the typed value and restores the one
-                # the cell had on focus, and `notify_cancel` fires AFTER that restore — so `v` is
-                # already the value the cell is going back to. Without this the line kept the size
-                # the abandoned text asked for: a column stayed as wide (and a row as tall) as an
-                # edit the user explicitly threw away. The shrink costs nothing extra — it is the
-                # same recorded runner-up that makes every other shrink O(1).
-                if ev.change? || ev.cancel?
+                # Every value the cell shows sizes it - Escape's restore too: it is a Change, carrying
+                # the value the cell went back to. Without it the line kept the size the abandoned text
+                # asked for: a column stayed as wide (and a row as tall) as an edit the user explicitly
+                # threw away. The shrink costs nothing extra — it is the same recorded runner-up that
+                # makes every other shrink O(1).
+                if ev.change?
                     if vm = @virtual_matrix
                         font_size = CrymbleUI::FontSizing.calculate_size(0)
                         vm.fit_cell_to_content(row, col,
@@ -397,15 +393,7 @@ class SimpleMatrixAdapter(T, U, V)
                 end
                 nil
             }
-            if bg && text_color
-                CrymbleUI::TextInput.new(value: cell_text, mode: CrymbleUI::TextInputMode::QuickEntry, text_color: text_color, background_color: bg, multiline: ml)
-            elsif bg
-                CrymbleUI::TextInput.new(value: cell_text, mode: CrymbleUI::TextInputMode::QuickEntry, background_color: bg, multiline: ml)
-            elsif text_color
-                CrymbleUI::TextInput.new(value: cell_text, mode: CrymbleUI::TextInputMode::QuickEntry, text_color: text_color, multiline: ml)
-            else
-                CrymbleUI::TextInput.new(value: cell_text, mode: CrymbleUI::TextInputMode::QuickEntry, multiline: ml)
-            end.tap do |ti|
+            CrymbleUI::TextInput.new(value: cell_text, mode: CrymbleUI::TextInputMode::QuickEntry, text_color: text_color, background_color: bg, multiline: ml).tap do |ti|
                 ti.on_event = fit_on_edit
                 # One spreadsheet cell on the clipboard pastes as its value, not its TSV quoting.
                 ti.paste_transform = ->TSV.single_field(String)
@@ -422,9 +410,7 @@ class SimpleMatrixAdapter(T, U, V)
     DIFF_HIGHLIGHT_COLOR = CrymbleUI::Color.new(96_u8, 80_u8, 0_u8, 255_u8)
 
     private def diff_highlight_background(row : Int32, col : Int32) : CrymbleUI::Color?
-        shape = @shape
-        return nil unless shape
-        changed = shape.diff_changed_cells
+        changed = @shape.diff_changed_cells
         return nil unless changed
         return nil unless changed.includes?({row, col})
         DIFF_HIGHLIGHT_COLOR
@@ -445,8 +431,11 @@ class SimpleMatrixAdapter(T, U, V)
         cell_read({row, col}).to_s
     end
 
+    # True while a highlight is drawn - a deadline still ahead (crymble-ui's adapter contract: false once nothing is
+    # drawn, so an idle grid computes no highlight digest per frame)
     def has_active_highlights? : Bool
-        !@values_highlight_deadlines.empty?
+        now = ((CrymbleUI::Clock.now - MONO_EPOCH).total_seconds)
+        @values_highlight_deadlines.any? { |_, v| v > now }
     end
 
     # Drag/cut uses real bounding box for ALL cells (spans full record region)
@@ -458,7 +447,7 @@ class SimpleMatrixAdapter(T, U, V)
     def cell_highlight_alpha(row : Int32, col : Int32) : UInt8
         deadline = @values_highlight_deadlines[{row, col}]?
         return 0_u8 unless deadline
-        now = ((Time.instant - MONO_EPOCH).total_seconds)
+        now = ((CrymbleUI::Clock.now - MONO_EPOCH).total_seconds)
         remaining = deadline - now
         return 0_u8 if remaining <= 0
         delta = HIGHLIGHT_STAGES.last - remaining
@@ -573,58 +562,42 @@ class SimpleMatrixAdapter(T, U, V)
     end
 
     def cell_assign(row : Int32, col : Int32, value : String) : Tuple(Int32, Int32)
-        # Read-only Shapes (e.g. diff-Shapes) refuse edits: editing a nil cell
-        # in a diff view would write on top of the clamped context and confuse.
-        return {row, col} if (sh = @shape) && sh.readonly?
         converted = CellHelper.convert(value)
         return {row, col} unless converted
-        if shape = @shape
-            reset_write_signal
-            before = may_announce_per_cell?(shape, {row, col}) ? capture_structure : nil
-            result = @persistency.with_context(shape.context) do
-                cell_assign({row, col}, converted[0])
-            rescue ex : ConditionsNotMet
-                @on_refused.try &.call(ex.message || "")
-                {row, col}
-            end
-            CrymbleUI::InputLog.record_write(row, col, value) if CrymbleUI::InputLog.enabled?
-            structural = announce_write(shape, {row, col}, result, before)
-            @on_data_changed.try &.call(structural)
-            result
-        else
-            begin
-                cell_assign({row, col}, converted[0])
-            rescue ConditionsNotMet
-                {row, col}
-            end
+        reset_write_signal
+        before = may_announce_per_cell?(@shape, {row, col}) ? capture_structure : nil
+        result = @persistency.with_context(@shape.context) do
+            cell_assign({row, col}, converted[0])
+        rescue ex : ConditionsNotMet
+            @on_refused.try &.call(ex.message || "")
+            {row, col}
         end
+        CrymbleUI::InputLog.record_write(row, col, value) if CrymbleUI::InputLog.enabled?
+        structural = announce_write(@shape, {row, col}, result, before)
+        @on_data_changed.try &.call(structural)
+        result
     end
 
     # Assign a reference cell by rank (used by ComboBox selection callback)
     def cell_assign_reference(row : Int32, col : Int32, rank : Int32) : Tuple(Int32, Int32)
         @just_edited = true
-        if shape = @shape
-            reset_write_signal
-            before = may_announce_per_cell?(shape, {row, col}) ? capture_structure : nil
-            result = @persistency.with_context(shape.context) do
-                current = @matrix_rc[{row, col}.to_a]
-                if current.is_a?(ReferenceCell)
-                    current.rank = rank
-                    cell_assign({row, col}, current)
-                else
-                    {row, col}
-                end
-            rescue ex : ConditionsNotMet
-                @on_refused.try &.call(ex.message || "")
+        reset_write_signal
+        before = may_announce_per_cell?(@shape, {row, col}) ? capture_structure : nil
+        result = @persistency.with_context(@shape.context) do
+            current = @matrix_rc[{row, col}.to_a]
+            if current.is_a?(ReferenceCell)
+                cell_assign({row, col}, repointed(current, rank))
+            else
                 {row, col}
             end
-            structural = announce_write(shape, {row, col}, result, before)
-            @virtual_matrix.try &.set_cursor(result[0], result[1])
-            @on_data_changed.try &.call(structural)
-            result
-        else
+        rescue ex : ConditionsNotMet
+            @on_refused.try &.call(ex.message || "")
             {row, col}
         end
+        structural = announce_write(@shape, {row, col}, result, before)
+        @virtual_matrix.try &.set_cursor(result[0], result[1])
+        @on_data_changed.try &.call(structural)
+        result
     end
 
     def cell_move(from_row : Int32, from_col : Int32, to_row : Int32, to_col : Int32) : Tuple(Int32, Int32)
@@ -660,21 +633,27 @@ class SimpleMatrixAdapter(T, U, V)
         @virgin = false
         # Garbage collect expired deadlines and manage animation timer
         @frame_count += 1
-        now = ((Time.instant - MONO_EPOCH).total_seconds)
+        now = ((CrymbleUI::Clock.now - MONO_EPOCH).total_seconds)
         if @frame_count % 100 == 0
             @values_highlight_deadlines.reject! { |_, v| v < now }
         end
         # Start animation timer when new highlights appear (self-cancels when done)
         has_active = !@values_highlight_deadlines.empty? && @values_highlight_deadlines.any? { |_, v| v > now }
         if has_active && @highlight_timer_id.nil?
+            before = nil.as(Float64?)
             @highlight_timer_id = CrymbleUI::Widget.scheduler.schedule(100.milliseconds, repeating: true) do
-                t = ((Time.instant - MONO_EPOCH).total_seconds)
+                t = ((CrymbleUI::Clock.now - MONO_EPOCH).total_seconds)
+                last, before = before, t
                 still_active = @values_highlight_deadlines.any? { |_, v| v > t }
                 if still_active
-                    # Only redraw during fade stages (0-0.5s and 2.5-3.0s), skip solid hold
+                    # The grid is told whenever the drawn highlight changes (its adapter contract): on the fade
+                    # stages (0-0.5s and 2.5-3.0s) and on the tick a fade-in reaches full since the last one - or on
+                    # the first tick, when it comes after the fade-in ended - not through the solid hold
                     needs_redraw = @values_highlight_deadlines.any? do |_, deadline|
                         elapsed = HIGHLIGHT_STAGES.last - (deadline - t)
-                        elapsed < HIGHLIGHT_STAGES[1] || elapsed > HIGHLIGHT_STAGES[2]
+                        reached_full = elapsed >= HIGHLIGHT_STAGES[1] &&
+                                       (last.nil? || HIGHLIGHT_STAGES.last - (deadline - last) < HIGHLIGHT_STAGES[1])
+                        elapsed < HIGHLIGHT_STAGES[1] || elapsed > HIGHLIGHT_STAGES[2] || reached_full
                     end
                     @virtual_matrix.try &.mark_cursor_overlay_dirty if needs_redraw
                 else
@@ -690,7 +669,7 @@ class SimpleMatrixAdapter(T, U, V)
 
     def get_scrollorder : {Array(Int32), Array(Int32)}
         order = with_shape_context { @matrix_rc.get_scrollorder }
-        log_sticky_header_seam(order) if ENV["CRYMBLE_STICKY_LOG"]?
+        log_sticky_header_seam(order) if CrymbleUI::Diagnostics.sticky_log?
         order
     end
 
@@ -801,7 +780,7 @@ class SimpleMatrixAdapter(T, U, V)
             end
 
             if highlight
-                @values_highlight_deadlines[index] = ((Time.instant - MONO_EPOCH).total_seconds) + HIGHLIGHT_STAGES.last
+                @values_highlight_deadlines[index] = ((CrymbleUI::Clock.now - MONO_EPOCH).total_seconds) + HIGHLIGHT_STAGES.last
             end
 
             case res
@@ -819,8 +798,8 @@ class SimpleMatrixAdapter(T, U, V)
     # announcement classifier needs both, and NEITHER can be recovered afterwards:
     # re-querying get_assignability once the Indirectly branch has run hyperplane_add answers
     # Directly, so a record-creating write would never be classified structural. The mismatch
-    # path below also mutates twice (add then remove) before raising, which is why "did it
-    # mutate" is tracked separately from "did it raise".
+    # path below adds, then is rolled back before raising (the store moved all the same), which
+    # is why "did it mutate" is tracked separately from "did it raise".
     @last_assign_kind : Table::Lazy::Pivot::Assignability? = nil
     @last_assign_mutated : Bool = false
 
@@ -844,14 +823,25 @@ class SimpleMatrixAdapter(T, U, V)
             res = @matrix_rc[index_a] = value
             @last_assign_mutated = true
         when Table::Lazy::Pivot::Assignability::Indirectly
-            res = @matrix_rc.hyperplane_add(0, index_a)
-            @last_assign_mutated = true # the record now exists, even on the raise path below
-            if @matrix_rc[res].is_a?(ReferenceCell) == value.is_a?(ReferenceCell)
-                res = @matrix_rc[res] = value
-            else
-                @matrix_rc.hyperplane_remove(0, res)
-                raise ConditionsNotMet.new("Can only assign Reference to Reference")
+            # the cell the record's value lands in is known only once it exists (an empty slot routes to no column), so
+            # a value of the other kind is refused after the add: the transaction takes the record back, and the
+            # filter's ticks that showed it go with it. A refused write of a fitting value keeps the record and its
+            # ticks.
+            before = @shape.filter_mark
+            res = index_a
+            @last_assign_mutated = true # the store moved, even on the raise path below
+            begin
+                @persistency.transaction do
+                    res = @matrix_rc.hyperplane_add(0, index_a)
+                    unless @matrix_rc[res].is_a?(ReferenceCell) == value.is_a?(ReferenceCell)
+                        raise ConditionsNotMet.new(Table::Lazy::Pivot::Hierarchic::REFERENCE_MISMATCH)
+                    end
+                end
+            rescue ex
+                @shape.filter_state.take_back(before)
+                raise ex
             end
+            res = @matrix_rc[res] = value
         else
             raise ConditionsNotMet.new("No assignment possible")
         end
@@ -862,11 +852,16 @@ class SimpleMatrixAdapter(T, U, V)
     def cell_set_undefined(index : {Int32, Int32}) : {Int32, Int32}
         current = @matrix_rc[index.to_a]
         if current.is_a?(ReferenceCell)
-            current.rank = 0
-            cell_assign(index, current)
+            cell_assign(index, repointed(current, 0))
         else
             cell_assign(index, nil)
         end
+    end
+
+    # The reference `cell` pointing at `rank`, as a new cell: the one read is the table's own, and a write the store
+    # refuses must leave it showing what is stored.
+    private def repointed(cell : ReferenceCell, rank : Int32) : ReferenceCell
+        cell.dup.tap(&.rank = rank)
     end
 
     def cell_insert(index : {Int32, Int32}) : {Int32, Int32}
@@ -916,59 +911,13 @@ class FieldlistAdapter
         @table.size[0]
     end
 
-    def cell_read(index : Index) : FieldlistCell | RowClass
-        ci = get_ci(index[1])
-        cell = @table[[index[0], ci]]
-        if index[1] == ColumnIndices::Class
-            case cell
-            when Table::Lazy::Pivot::Classes::Unused.value
-                RowClass::Unused
-            when Table::Lazy::Pivot::Classes::Column.value
-                RowClass::ColumnHeader
-            when Table::Lazy::Pivot::Classes::Row.value
-                RowClass::RowHeader
-            when Table::Lazy::Pivot::Classes::Aggregate.value
-                RowClass::Aggregate
-            end
-        else
-            cell
-        end
+    def cell_read(index : Index) : FieldlistCell | Classes
+        cell = @table[[index[0], index[1].value]]
+        index[1] == Columns::Class ? Classes.from_value(cell.as(Int64)) : cell
     end
 
-    def cell_assign(index : Index, value : FieldlistCell | RowClass) : Nil
-        ci = get_ci(index[1])
-        if index[1] == ColumnIndices::Class
-            value = case value
-            when RowClass::Unused
-                Table::Lazy::Pivot::Classes::Unused.value.to_i64
-            when RowClass::ColumnHeader
-                Table::Lazy::Pivot::Classes::Column.value.to_i64
-            when RowClass::RowHeader
-                Table::Lazy::Pivot::Classes::Row.value.to_i64
-            when RowClass::Aggregate
-                Table::Lazy::Pivot::Classes::Aggregate.value.to_i64
-            else
-                assert(false)
-            end
-        end
-        @table[[index[0], ci]] = value.as(FieldlistCell)
-    end
-
-    private def get_ci(index : ColumnIndices) : Int32
-        case index
-        when GUI::Widget::FieldlistConstants::ColumnIndices::Rank
-            Table::Lazy::Fieldlist::ColumnIndices::Rank.value
-        when GUI::Widget::FieldlistConstants::ColumnIndices::Class
-            Table::Lazy::Fieldlist::ColumnIndices::Class.value
-        when GUI::Widget::FieldlistConstants::ColumnIndices::Level
-            Table::Lazy::Fieldlist::ColumnIndices::Level.value
-        when GUI::Widget::FieldlistConstants::ColumnIndices::SortAscending
-            Table::Lazy::Fieldlist::ColumnIndices::SortAscending.value
-        when GUI::Widget::FieldlistConstants::ColumnIndices::Name
-            Table::Lazy::Fieldlist::ColumnIndices::Name.value
-        else
-            assert(false)
-        end
+    def cell_assign(index : Index, value : FieldlistCell | Classes) : Nil
+        @table[[index[0], index[1].value]] = value.is_a?(Classes) ? value.value.to_i64 : value
     end
 end
 
@@ -1015,42 +964,97 @@ class ShapeState
     @commit_path = Array(CommitLID).new
     @commit_leaf_rank = -1
     @cursor_rc = {0, 0}
-    @filter_state = [] of Table::Lazy::Filter::ColumnFilter
+    # The Shape's filters: the one State every Filtered of this Shape applies, so a widening (a record added that a
+    # filter would hide) ticks its values here, where the Filter section reads them
+    getter filter_state = Table::Lazy::Filter::State.new
+    # Told the status line a widening says (listen_to_filter); the app shows it
+    property on_info : Proc(String, Nil)?
 
-    getter filter_state : Array(Table::Lazy::Filter::ColumnFilter)
-
-    def filter_add(column_index : Int32, values : Set(Cell) = Set(Cell).new) : Nil
-        return if @filter_state.any? { |cf| cf.column_index == column_index }
-        @filter_state << Table::Lazy::Filter::ColumnFilter.new(column_index, values)
+    # A filter on a column that has none. A filter names its column by the column's stable id (`column_id`), so it
+    # stays on its field whatever moves the columns.
+    def filter_add(column_id : Int32, values : Set(Cell) = Set(Cell).new) : Nil
+        @filter_state.add(column_id, values)
         invalidate_filter
     end
 
-    def filter_remove(column_index : Int32) : Nil
-        @filter_state.reject! { |cf| cf.column_index == column_index }
+    def filter_remove(column_id : Int32) : Nil
+        @filter_state.remove(column_id)
         invalidate_filter
     end
 
-    def filter_set_values(column_index : Int32, values : Set(Cell)) : Nil
-        idx = @filter_state.index { |x| x.column_index == column_index }
-        return unless idx
-        # ColumnFilter is a struct — fetch, mutate, write back to actually persist
-        cf = @filter_state[idx]
-        cf.selected_values = values
-        @filter_state[idx] = cf
+    # The values a column's filter keeps
+    def filter_set_values(column_id : Int32, values : Set(Cell)) : Nil
+        @filter_state.set_values(column_id, values)
         invalidate_filter
+    end
+
+    # Each filter with its column's position now: `State#resolve`, which drops a filter whose field left the Shape.
+    # Asked by the Filter section at every rebuild - outside any table read - so it is where a Shape whose last filter
+    # was dropped (in a read, which builds nothing) loses its Filtered too: the one `invalidate_filter` path.
+    def filters : Array({Table::Lazy::Filter::ColumnFilter, Int32})
+        filters = Array({Table::Lazy::Filter::ColumnFilter, Int32}).new(@filter_state.size)
+        vt = @unfiltered_vt || return filters
+        @filter_state.resolve(vt) { |cf, column| filters << {cf, column} }
+        invalidate_filter unless filtered_as_filters?
+        filters
+    end
+
+    # The stable id of the column at this position - what a filter names its column by
+    def column_id(column : Int32) : Int32
+        typed_vt.hyperplane_get_id(1, [0, column]).not_nil!
+    end
+
+    # Every column's stable id, in the columns' order
+    def column_ids : Set(Int32)
+        typed_vt.hyperplane_get_ids(0)
+    end
+
+    # The token a write that may add a record takes before it, for `take_back` (`State#mark`)
+    def filter_mark : Int32
+        @filter_state.mark(typed_vt)
     end
 
     def filter_clear! : Nil
-        return if @filter_state.empty?
-        @filter_state = [] of Table::Lazy::Filter::ColumnFilter
+        @filter_state.clear
         invalidate_filter
     end
 
-    # What a pending cell cut was made against: the pivot the grid shows, HELD and compared with same? (a
-    # filter change builds a new one without moving any version - a table switch moves both - and an object_id
+    # A filter value as the Filter section and the status line name it: a reference by the value it shows, no value
+    # "(empty)", no record "(no <the path to its table>)" ("(no Home ► Cities)", "(no People)"), anything else as it
+    # reads (a Bool "true" / "false"; the grid draws a checkbox)
+    def filter_value_label(column_index : Int32, value : Cell) : String
+        case value
+        when ReferenceCell   then filter_value_label(column_index, value.value.as(Cell))
+        when Nil             then "(empty)"
+        when NilRecordStruct then "(no #{typed_vt.record_path(column_index)})"
+        else                      value.to_s
+        end
+    end
+
+    # A widening said in one status line, naming each filter it ticked and the value, as the Filter section labels it:
+    # "Filter Age now also shows (empty), filter Home now also shows (no reference), so the new record is visible".
+    # Called last in each constructor, on the State the Shape owns from then on.
+    private def listen_to_filter : Nil
+        @filter_state.on_widen = ->(ticks : Array({Int32, Cell})) do
+            names = column_names
+            ids = typed_vt.hyperplane_get_ids(0)
+            said = ticks.map_with_index do |(column_id, value), i|
+                column = ids.index(column_id).not_nil!
+                "#{i == 0 ? "Filter" : "filter"} #{names[column]} now also shows #{filter_value_label(column, value)}"
+            end
+            @on_info.try &.call("#{said.join(", ")}, so the new record is visible")
+            nil
+        end
+    end
+
+    # What a pending cell cut was made against: the pivot the grid shows, HELD and compared with same? (the first
+    # filter added or the last removed builds a new one without moving any version - any other filter edit moves
+    # its version, a table switch moves both - and an object_id
     # could be reused once the old one is collected, so holding it keeps a replaced pivot alive until the cut
-    # is checked), and its version read in this Shape's context (edits, moves, perspective changes, history
-    # steps and commits move it).
+    # is checked), and its version read in this Shape's context: the pivot's content token, the Shape's READ
+    # version - a change to anything its pivot reads moves it (a value it lays out, a grouping, filter or sort
+    # column, a reference), and so do metadata writes, history steps, commits and perspective changes; a write
+    # to a field it does not read, or on a commit its context does not see, does not.
     record CutStamp, pivot : Table::Lazy::Pivot::Hierarchic(Cell, BaseCell, FieldlistCell), version : Int32 do
         def unchanged_from?(other : CutStamp) : Bool
             pivot.same?(other.pivot) && version == other.version
@@ -1063,20 +1067,29 @@ class ShapeState
         @persistency.with_context(@context) { CutStamp.new(rc, rc.version) }
     end
 
+    # A filter edit. The pivot's Filtered re-selects by itself (its State's token), so only a chain that gains or loses
+    # its Filtered - Filter.apply makes none for no filter - is built anew and swapped into the existing
+    # matrix_adapter (the VirtualMatrix's binding stays); either way the grid is told its structure moved.
     protected def invalidate_filter : Nil
-        # Filter changed: rebuild just the pivot (new Partitioned view chain)
-        # and swap it into the existing matrix_adapter — keeping the adapter
-        # instance stable so the VirtualMatrix's binding isn't orphaned.
         cfg = @configurator
         fl = @fieldlist
         adapter = @matrix_adapter
         return unless cfg && fl && adapter
+        if filtered_as_filters?
+            adapter.invalidate_all!
+            return
+        end
         vt = cfg.run
         @unfiltered_vt = vt
         filtered = Table::Lazy::Filter.apply(vt, @filter_state)
         new_rc = Table::Lazy::Pivot::Hierarchic(Cell, BaseCell, FieldlistCell).new(filtered, fl)
         @matrix_userdata_rc = new_rc
         adapter.matrix_rc = new_rc
+    end
+
+    # Whether the grid's pivot reads a Filtered exactly while the Shape has a filter (Filter.apply makes none for none)
+    private def filtered_as_filters? : Bool
+        @matrix_userdata_rc.try(&.parent.is_a?(Table::Lazy::Filter::Filtered)) == !@filter_state.empty?
     end
 
     getter widget_table_picker : GUI::Widget::TablePicker
@@ -1124,8 +1137,8 @@ class ShapeState
     def detail_layout? : Bool
         fieldlist = @fieldlist || return false
         (0...fieldlist.size[0]).all? do |ri|
-            klass = fieldlist[[ri, Table::Lazy::Fieldlist::ColumnIndices::Class.value]]
-            level = fieldlist[[ri, Table::Lazy::Fieldlist::ColumnIndices::Level.value]]
+            klass = fieldlist[[ri, Table::Lazy::Pivot::FieldlistColumns::Class.value]]
+            level = fieldlist[[ri, Table::Lazy::Pivot::FieldlistColumns::Level.value]]
             case klass
             when Table::Lazy::Pivot::Classes::Row.value    then field_key(ri) == "Rank" && level == 0
             when Table::Lazy::Pivot::Classes::Column.value then false
@@ -1159,6 +1172,7 @@ class ShapeState
         # was effectively ignored.
         @widget_table_picker = GUI::Widget::TablePicker.new(@persistency, @context, lid: @table_lid, allow_create: true, suppress_empty: true, prefill_table: true)
         update(true)
+        listen_to_filter
     end
 
     # Clone constructor for duplicating shapes
@@ -1166,10 +1180,10 @@ class ShapeState
         @id = "shape_#{object_id}"
         @number = (@@shape_counter += 1)
         @persistency = other.@persistency
-        @context = other.@context.dup
+        @context = other.@context.writable_dup # a duplicate (or drill) of a Shape showing changes is an ordinary Shape
         @widget_table_picker = GUI::Widget::TablePicker.new(@persistency, @context, lid: other.@table_lid, allow_create: true, suppress_empty: true, prefill_table: true)
-        # Deep-copy filter state — duplicates start with the same filters but diverge on edit
-        @filter_state = other.@filter_state.map(&.dup)
+        # Duplicates start with the same filters, in a State of their own: they diverge on edit
+        @filter_state = other.@filter_state.dup
         # Unconditionally, unlike the adapter's dragged sizes below: those sit inside the
         # `if configurator && fieldlist` branch, and a duplicate of a table-less Shape must
         # still remember the mode. (`mirror_aggregates` is NOT copied at all — it is the wrong
@@ -1197,6 +1211,7 @@ class ShapeState
         # needs to be seeded so the copied current_commit isn't misread as a new branch.
         @commit_path = other.@commit_path.dup
         update(true)
+        listen_to_filter
     end
 
     # May a single-cell write be announced per-cell in this Shape?
@@ -1230,12 +1245,10 @@ class ShapeState
         ShapeState.new(newtitle, self)
     end
 
-    # Read-only diff marker. A diff-Shape is a perspective on the open commit's
-    # pending writes; editing it makes no sense (would write on top of the
-    # clamped view and confuse users). SimpleMatrixAdapter consults this.
-    @readonly : Bool = false
-    def readonly? : Bool; @readonly; end
-    def mark_readonly_diff! : Nil; @readonly = true; end
+    # Why a Shape showing changes writes nothing: it is a perspective on the open commit's changes, and its
+    # context is a read-only window (Context#read_only_clone) - the store refuses every write made through it, from
+    # any gesture or command, and the status bar shows this.
+    READ_ONLY = "This Shape shows a commit's changes and is read-only - Duplicate Shape (Ctrl+D) gives an editable one"
 
     # Spawn a Shape whose matrix shows ONLY the cells modified in this Shape's
     # current open commit. Meta reads (records, fields, names, Rank) remain
@@ -1256,9 +1269,7 @@ class ShapeState
         return nil if path.size < 2
         parent_commit = path[-2]
 
-        new_ctx = @context.clone
-        diff = ShapeState.new("#{@title} ▸ diff", @persistency, new_ctx, @table_lid)
-        diff.mark_readonly_diff!
+        diff = ShapeState.new("#{@title} ▸ diff", @persistency, @context.read_only_clone(READ_ONLY), @table_lid)
         diff.diff_target_commit = open_commit
         diff.diff_parent_commit = parent_commit
         diff.fieldlist_normalize!    # detail view: Rank=Row, others=Aggregate
@@ -1312,19 +1323,20 @@ class ShapeState
     end
 
     # When diff_target_commit is set and diff_show_changed_only is true, add
-    # a ColumnFilter on the Rank pseudo-column (column 0 in the VT the pivot
-    # sees) whose values are the ranks of the records in @diff_changed_records.
-    # Remove the filter when toggled off. Idempotent.
+    # a ColumnFilter on the table's own Rank pseudo-column (by its id,
+    # VirtualTable#rank_id) whose values are the ranks of the records in @diff_changed_records.
+    # Remove the filter when toggled off. Idempotent. With Rank unticked there is
+    # no column to filter by: no filter, and no other field takes its place.
     #
-    # NOTE: the VT's user column 0 is Rank (1-based), not RecordLID — the
+    # NOTE: the filter is on Rank (1-based), not RecordLID — the
     # RecordLID pseudo-column isn't exposed as a user column. So we translate
     # the changed-records set to the 1-based ranks (positions in the table's
     # ordered record list at the open context).
     def apply_diff_record_filter! : Nil
         return unless @diff_target_commit
         return unless table_lid = @table_lid
-        rank_filter_column = 0
-        existing_idx = @filter_state.index { |cf| cf.column_index == rank_filter_column }
+        return unless rank_filter_column = typed_vt.rank_id
+        existing = @filter_state.any?(&.column_id.==(rank_filter_column))
         if @diff_show_changed_only && (changed_records = @diff_changed_records)
             @persistency.with_context(@context) do
                 all_records = @persistency.get_record_lids(table_lid)
@@ -1332,14 +1344,10 @@ class ShapeState
                 all_records.each_with_index do |rec, idx|
                     ranks.add((idx + 1).to_i64.as(Cell)) if changed_records.includes?(rec)
                 end
-                if existing_idx
-                    @filter_state[existing_idx] = Table::Lazy::Filter::ColumnFilter.new(rank_filter_column, ranks)
-                else
-                    @filter_state << Table::Lazy::Filter::ColumnFilter.new(rank_filter_column, ranks)
-                end
+                existing ? @filter_state.set_values(rank_filter_column, ranks) : @filter_state.add(rank_filter_column, ranks)
             end
-        else
-            @filter_state.delete_at(existing_idx) if existing_idx
+        elsif existing
+            @filter_state.remove(rank_filter_column)
         end
         invalidate_filter
     end
@@ -1608,6 +1616,7 @@ class ShapeState
 
     # === Data operations ===
 
+    # A blank record: a filter that would hide it ticks its empty value (Filter::Filtered#hyperplane_add)
     def add_record : Nil
         if mrc = @matrix_userdata_rc
             @persistency.with_context(@context) do
@@ -1769,6 +1778,8 @@ class ShapeState
                         vt = configurator.run
                         @configurator = configurator
                         @fieldlist = Table::Lazy::Fieldlist(FieldlistCell, Cell).new(vt)
+                        # Column ids are a Configurator's: the filters named the old table's columns, which all left
+                        @filter_state.clear if new_table
                         setup_adapters(vt)
                     end
                 else
@@ -1793,9 +1804,8 @@ class ShapeState
     # precompute walks the unfiltered pivot (matches spawn-time order).
     private def refresh_diff_state! : Nil
         return unless parent_commit = @diff_parent_commit
-        rank_filter_idx = @filter_state.index { |cf| cf.column_index == 0 }
-        if rank_filter_idx
-            @filter_state.delete_at(rank_filter_idx)
+        if (rank = typed_vt.rank_id) && @filter_state.any?(&.column_id.==(rank))
+            @filter_state.remove(rank)
             invalidate_filter
         end
         precompute_diff_state!(parent_commit)
@@ -1851,13 +1861,13 @@ class ShapeState
         end
         new_shape = dup_shape("#{@title} ▸ drill")
         new_shape.fieldlist_normalize!
-        clusters.each do |col_idx, value_rank|
-            value = value_rank[0].as(Cell)
-            values = Set{value}
-            if new_shape.filter_state.any? { |cf| cf.column_index == col_idx }
-                new_shape.filter_set_values(col_idx, values)
+        clusters.each do |col_idx, value_rank| # positions in this Shape's frame; the duplicate has the same column ids
+            column = column_id(col_idx)
+            values = Set{value_rank[0].as(Cell)}
+            if new_shape.filter_state.any?(&.column_id.==(column))
+                new_shape.filter_set_values(column, values)
             else
-                new_shape.filter_add(col_idx, values)
+                new_shape.filter_add(column, values)
             end
         end
         # Fieldlist change alone doesn't touch filter_state, so invalidate_filter
@@ -1877,11 +1887,17 @@ class ShapeState
     end
 
     # Distinct values appearing in a column of the unfiltered VirtualTable, with their
-    # counts. O(rows) via Partitioned. Used by the Filter UI's value picker.
+    # counts, in the order the rows first show them. O(rows). Used by the Filter UI's value picker.
     def column_distinct_values(column_index : Int32) : Array({Cell, Int32})
         vt = @unfiltered_vt
         return [] of {Cell, Int32} unless vt
-        part = Table::Lazy::Raw::Partitioned(Cell).new(vt, 0, column_index)
-        part.keys.map { |k| {k, part.get_selection(k).size} }
+        counts = Hash(Cell, Int32).new
+        cell = [0, column_index]
+        vt.size[0].times do |row|
+            cell[0] = row
+            value = vt[cell]?.as(Cell)
+            counts[value] = counts.fetch(value, 0) + 1
+        end
+        counts.to_a
     end
 end

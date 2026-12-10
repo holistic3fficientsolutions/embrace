@@ -15,12 +15,12 @@ include Persistency
 # count -- a symptom (rows), matching a clean reference shape, NOT a mechanism counter.
 
 # Enum members can't be reached via `::` on a local inside a method, so bind them at file scope.
-private CI_NAME    = GUI::Widget::FieldlistConstants::ColumnIndices::Name
-private CI_CLASS   = GUI::Widget::FieldlistConstants::ColumnIndices::Class
-private CI_LEVEL   = GUI::Widget::FieldlistConstants::ColumnIndices::Level
-private RC_COLUMN  = GUI::Widget::FieldlistConstants::RowClass::ColumnHeader
-private RC_ROW     = GUI::Widget::FieldlistConstants::RowClass::RowHeader
-private RC_AGG     = GUI::Widget::FieldlistConstants::RowClass::Aggregate
+private CI_NAME    = Table::Lazy::Pivot::FieldlistColumns::Name
+private CI_CLASS   = Table::Lazy::Pivot::FieldlistColumns::Class
+private CI_LEVEL   = Table::Lazy::Pivot::FieldlistColumns::Level
+private RC_COLUMN  = Table::Lazy::Pivot::Classes::Column
+private RC_ROW     = Table::Lazy::Pivot::Classes::Row
+private RC_AGG     = Table::Lazy::Pivot::Classes::Aggregate
 
 private def make_alloc_app : {EmbraceApp, Hash(String, FieldLID | TableLID | RecordLID)}
   app = EmbraceApp.new

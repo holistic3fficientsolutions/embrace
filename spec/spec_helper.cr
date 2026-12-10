@@ -1,6 +1,20 @@
+# THE STALLED CLOCK (`-Dstalled_clock`), crymble-ui's instrument: every read of the real clock finds 10 s passed since
+# the one before it. A spec green under it is green however slow the machine; one red there reads the real clock for
+# its verdict. A run by hand, both groups: `crystal spec -Dstalled_clock spec/*.cr spec/table/*.cr`, and spec/gui/*.cr.
+require "crymble-ui/testing/stalled_clock"
 require "../src/global"
 require "../src/table/raw"
-require "../src/debug-helper"
+require "./support/table_helpers"
+# An example that leaves an x87 fault nobody answered (a miscompile crymble-ui's renderer detected and reported, or a
+# stack found dirty when an example ends) fails the run: the next example, or after the summary. Both groups.
+require "crymble-ui/testing/x87_spec_hooks"
+# THE SURFACE CENSUS gate, as crymble-ui's own suite runs it: every surface an example (or the file around it) makes is
+# held by a live holder (a registered layer, a renderer's window, the example) or released; strays fail the run.
+require "crymble-ui/testing/surface_census_spec_hooks"
+# Every app an example rendered is released before the next: its widgets leave the global Sources, its layers the registry
+require "crymble-ui/testing/app_release_spec_hooks"
+# The sizeof-fold guard: this program loads crymble-ui/testing only, not crymble-ui.cr, which requires it elsewhere
+require "crymble-ui/platform/sizeof_fold_guard"
 
 # A FRAME EXCEPTION SWALLOWED fails the run. crymble-ui's TestRenderer catches an exception raised inside a frame
 # (graceful degradation: reset caches, re-layout) and only counts it, so a spec passes unless its own assertions

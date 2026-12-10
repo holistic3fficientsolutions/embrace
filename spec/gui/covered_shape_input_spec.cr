@@ -1,3 +1,5 @@
+require "spec"
+require "../../spec/spec_helper"
 require "./support/embrace_ui"
 
 # TYPING INTO A SHAPE THAT IS NOT IN FRONT. With two Shapes open, the back one's grid sits covered by the
@@ -33,7 +35,7 @@ describe "typing into a Shape behind another" do
       panel = panel.parent
     end
     title = panel.not_nil!.viewport_bounds
-    ui.cell_text(back, 2, "Age") # brings (Rank 2, Age) into view, the cursor on it: where the click lands
+    ui.focus_cell(back, 2, "Age") # brings (Rank 2, Age) into view, the cursor on it: where the click lands
     grid = ui.find("matrix_grid_#{back.id}").as(CrymbleUI::VirtualMatrix)
     cell = grid.active_cells[ui.ui.cursor("matrix_grid_#{back.id}")].viewport_bounds
     ui.renderer.deliver(ui.app, K.click_at(title.x.to_i + 40, title.y.to_i + 8) +

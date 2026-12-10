@@ -1,7 +1,7 @@
 require "spec"
 require "../../spec/spec_helper"
 require "../../src/gui/shape"
-require "../../src/debug-helper"
+require "../support/table_helpers"
 require "../../src/constants"
 
 include Persistency
@@ -83,22 +83,22 @@ describe "Filter+layout data invariants (adapter-level)" do
         all_values = shape.column_distinct_values(class_col).map(&.[0]).to_set
 
         # Step 1: add filter with all values selected — row count unchanged
-        shape.filter_add(class_col, all_values)
+        shape.filter_add(shape.column_id(class_col), all_values)
         shape.matrix_adapter.not_nil!.size[0].should eq(unfiltered_rows)
 
         # Step 2: drop one value — row count shrinks
         dropped = all_values.to_a.first
-        shape.filter_set_values(class_col, all_values - Set{dropped})
+        shape.filter_set_values(shape.column_id(class_col), all_values - Set{dropped})
         step2_rows = shape.matrix_adapter.not_nil!.size[0]
         step2_rows.should be < unfiltered_rows
 
         # Step 3: restore it — back to full count
-        shape.filter_set_values(class_col, all_values)
+        shape.filter_set_values(shape.column_id(class_col), all_values)
         shape.matrix_adapter.not_nil!.size[0].should eq(unfiltered_rows)
 
         # Step 4: drop a different value — different count
         dropped2 = all_values.to_a.last
-        shape.filter_set_values(class_col, all_values - Set{dropped2})
+        shape.filter_set_values(shape.column_id(class_col), all_values - Set{dropped2})
         step4_rows = shape.matrix_adapter.not_nil!.size[0]
         step4_rows.should be < unfiltered_rows
     end
@@ -108,10 +108,10 @@ describe "Filter+layout data invariants (adapter-level)" do
         class_col = shape.column_names.index("Class").not_nil!
         all_values = shape.column_distinct_values(class_col).map(&.[0]).to_set
 
-        shape.filter_add(class_col, all_values)
+        shape.filter_add(shape.column_id(class_col), all_values)
         # Uncheck one value
         dropped = all_values.to_a.first
-        shape.filter_set_values(class_col, all_values - Set{dropped})
+        shape.filter_set_values(shape.column_id(class_col), all_values - Set{dropped})
 
         samples_after_filter = column_samples(shape)
         size_after_filter = shape.matrix_adapter.not_nil!.size.dup
@@ -132,8 +132,8 @@ describe "Filter+layout data invariants (adapter-level)" do
         shape = make_wide_shape
         class_col = shape.column_names.index("Class").not_nil!
         all_values = shape.column_distinct_values(class_col).map(&.[0]).to_set
-        shape.filter_add(class_col, all_values)
-        shape.filter_set_values(class_col, all_values - Set{all_values.to_a.first})
+        shape.filter_add(shape.column_id(class_col), all_values)
+        shape.filter_set_values(shape.column_id(class_col), all_values - Set{all_values.to_a.first})
 
         adapter = shape.matrix_adapter.not_nil!
         rows, cols = adapter.size[0], adapter.size[1]
@@ -163,10 +163,10 @@ describe "Filter+layout data invariants (adapter-level)" do
         all_values = shape.column_distinct_values(class_col).map(&.[0]).to_set
 
         # User's sequence: add filter (all values), uncheck one, then re-check it
-        shape.filter_add(class_col, all_values)
+        shape.filter_add(shape.column_id(class_col), all_values)
         dropped = all_values.to_a.first
-        shape.filter_set_values(class_col, all_values - Set{dropped})
-        shape.filter_set_values(class_col, all_values)     # restore
+        shape.filter_set_values(shape.column_id(class_col), all_values - Set{dropped})
+        shape.filter_set_values(shape.column_id(class_col), all_values)     # restore
 
         # Find the Rank column. In embrace's VirtualTable, Rank is a leading
         # PseudoField column — lookup by name (locale-insensitive).

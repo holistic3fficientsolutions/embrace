@@ -1,7 +1,7 @@
 require "spec"
 require "../../spec/spec_helper"
 require "../../src/gui/shape"
-require "../../src/debug-helper"
+require "../support/table_helpers"
 require "../../src/constants"
 require "./support/fixtures"
 
@@ -91,7 +91,7 @@ describe "ShapeState drill_from_cell" do
 
         drilled = shape.drill_from_cell(drilldown_cell.not_nil!).not_nil!
         expected_clusters.each do |col_idx, value_rank|
-            cf = drilled.filter_state.find { |x| x.column_index == col_idx }
+            cf = drilled.filter_state.find { |x| x.column_id == shape.column_id(col_idx) }
             cf.should_not be_nil
             cf.not_nil!.selected_values.should eq(Set{value_rank[0]})
         end
@@ -137,8 +137,8 @@ describe "ShapeState drill_from_cell" do
         row_value = Table::Lazy::Pivot::Classes::Row.value.to_i64
         aggregate_value = Table::Lazy::Pivot::Classes::Aggregate.value.to_i64
         (0...fl.size[0]).each do |ri|
-            name = fl[[ri, Table::Lazy::Fieldlist::ColumnIndices::Name.value]]
-            cls = fl[[ri, Table::Lazy::Fieldlist::ColumnIndices::Class.value]]
+            name = fl[[ri, Table::Lazy::Pivot::FieldlistColumns::Name.value]]
+            cls = fl[[ri, Table::Lazy::Pivot::FieldlistColumns::Class.value]]
             if name == "Rank"
                 cls.should eq(row_value)
             else
@@ -182,7 +182,7 @@ describe "ShapeState drill_from_cell" do
         _ = fl.size
         aggregate_value = Table::Lazy::Pivot::Classes::Aggregate.value.to_i64
         (0...fl.size[0]).each do |ri|
-            fl[[ri, Table::Lazy::Fieldlist::ColumnIndices::Class.value]] = aggregate_value
+            fl[[ri, Table::Lazy::Pivot::FieldlistColumns::Class.value]] = aggregate_value
         end
         shape.matrix_adapter.not_nil!.invalidate_all!
 

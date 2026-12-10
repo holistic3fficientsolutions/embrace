@@ -1,7 +1,7 @@
 require "spec"
 require "../../spec/spec_helper"
 require "../../src/gui/shape"
-require "../../src/debug-helper"
+require "../support/table_helpers"
 require "../../src/constants"
 require "./support/fixtures"
 
@@ -77,9 +77,9 @@ end
 # Aggregates brown it had for a while was "ugly, never in v1"), a step apart from a dead cell's cell.empty (in the
 # dark theme the plain input background, #2D2D2D, was only one step from cell.empty, #242424).
 describe "live-cell colour" do
-    {% for theme in ["dark", "light"] %}
-        it "in the {{theme.id}} theme, a live cell (a text and a reference) is in cell.live, a neutral grey, a dead one is not" do
-            CrymbleUI::Theme.set({{theme.id.symbolize}})
+    %i(dark light).each do |theme|
+        it "in the #{theme} theme, a live cell (a text and a reference) is in cell.live, a neutral grey, a dead one is not" do
+            CrymbleUI::Theme.set(theme)
             shape = make_sparse_pivot_shape
             adapter = shape.matrix_adapter.not_nil!
             size = shape.matrix_userdata_rc.not_nil!.size
@@ -108,5 +108,5 @@ describe "live-cell colour" do
         ensure
             CrymbleUI::Theme.set(:light) # crymbleui's own default (theme.cr)
         end
-    {% end %}
+    end
 end

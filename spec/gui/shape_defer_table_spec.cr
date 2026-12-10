@@ -1,7 +1,7 @@
 require "spec"
 require "../../spec/spec_helper"
 require "../../src/gui/shape"
-require "../../src/debug-helper"
+require "../support/table_helpers"
 require "../../src/constants"
 
 include Persistency
@@ -91,7 +91,7 @@ describe "Commit with deferred table" do
         fl = shape.fieldlist.not_nil!
         _ = fl.size
         fl_row_names = (0...fl.size[0]).map { |ri|
-            fl[[ri, Table::Lazy::Fieldlist::ColumnIndices::Name.value]]
+            fl[[ri, Table::Lazy::Pivot::FieldlistColumns::Name.value]]
         }
         fl_row_names.should contain("Time"),
             "after float_writes on Times, Shape's fieldlist lost Time; got: #{fl_row_names.inspect}"
@@ -131,7 +131,7 @@ describe "Commit with deferred table" do
         fl = shape.fieldlist.not_nil!
         _ = fl.size
         fl_row_names = (0...fl.size[0]).map { |ri|
-            fl[[ri, Table::Lazy::Fieldlist::ColumnIndices::Name.value]]
+            fl[[ri, Table::Lazy::Pivot::FieldlistColumns::Name.value]]
         }
         fl_row_names.should contain("Time"),
             "pre-existing Shape on Times lost its Time field after Commit! with Times deferred; got: #{fl_row_names.inspect}"
@@ -175,7 +175,7 @@ describe "Commit with deferred table" do
         fl = shape.fieldlist.not_nil!
         _ = fl.size  # trigger sync
         fl_row_names = (0...fl.size[0]).map { |ri|
-            fl[[ri, Table::Lazy::Fieldlist::ColumnIndices::Name.value]]
+            fl[[ri, Table::Lazy::Pivot::FieldlistColumns::Name.value]]
         }
         fl_row_names.should contain("Time"),
             "Shape on deferred Times should list 'Time' field in fieldlist, got: #{fl_row_names.inspect}"

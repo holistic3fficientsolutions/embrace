@@ -2,7 +2,8 @@
 
 A Shape is a complete, standalone perspective on the data. Each Shape combines a
 data context, a schema configuration, a fieldlist, and a pivot table into an editable
-perspective. Multiple Shapes can exist simultaneously, each showing the same underlying data
+perspective (except a Shape showing a commit's changes, which is read-only - see below and
+[09-history](09-history.md#show-changes)). Multiple Shapes can exist simultaneously, each showing the same underlying data
 from a different angle.
 
 ## ShapeState
@@ -170,9 +171,11 @@ stays folded. The perspective tab drops its "Perspective" heading for the same r
 is already labelled, and repeating the word would cost a line of the grid's height to say
 nothing.
 
-**Keyboard shortcuts keep working from either tab.** The config tab's controls are still there
-while the perspective is forward, so a shortcut never depends on which page you happen to be
-looking at.
+**The Shape's keyboard shortcuts keep working from either tab.** They belong to the Shape panel,
+not to a page: Alt+Left / Alt+Right step the history, the menubar's chords (^O commit, ^R add
+record, ...) and the cell operations (Ctrl+X, Ctrl+V, Insert, Delete, ...) work while the
+perspective is forward. The Config tab's own buttons and boxes act only while it is in front -
+what you cannot see does not act.
 
 ## Data vs. Perspective Changes
 
@@ -183,6 +186,49 @@ looking at.
 | Drag-and-drop (reassigns clusters) | Changing fieldlist levels |
 | Factor-out / factor-in | Changing sort direction |
 | Paste clipboard / import xlsx sheet as new table (lands on this Shape's branch) | Duplicating or closing Shapes |
+| | Ticking a filter's values - the tick an add makes included |
+
+A Shape showing a commit's changes ("Show changes") refuses everything in the left column, and the status bar says
+why; everything in the right column works there. Duplicate Shape (Ctrl+D) gives an editable Shape on the same commit.
+
+## Filters
+
+The Filter section narrows the rows a Shape shows by column values: "Add filter: <field>" starts a filter with every
+value ticked (nothing hidden until you untick); values within a filter are OR'ed, filters are AND'ed. Each box names a
+value and how many records hold it, sorted by that name; the search box narrows the boxes listed by that name, case
+ignored. The "Add filter:" buttons, one per column, wrap to the panel's width, Clear all right after the
+label. Three names stand for an absence, so a value no record shows is still a box you can tick:
+- **(empty)** - the field has no value (the grid cell is blank);
+- **(no reference)** - a reference field that points nowhere (what its cell's list shows);
+- **(no <path>)** - there is no record at all where the column's value would live, named by the path to that record's
+  table as the column names it: "(no Home ► Cities)" for "Home ► Cities:Country" (a person with no Home), "(no Home ►
+  Cities:Region ► Regions)" two hops on, "(no Name ◄ Teams)" through an incoming reference, "(no People)" for the
+  Shape's own table (a row ShowAll brings in that no person stands on).
+
+A text value that reads literally "(empty)" is labelled like the empty value.
+
+**A filter stays on its field.** Whatever moves the Shape's columns - a field before it unticked, ticked again (it
+comes back last), deleted or moved across a reference, a referenced table collapsed or unticked, a step in History -
+the filter keeps filtering the field it was added on, with its ticks and its search text. When its own field leaves
+the Shape - unticked, deleted, moved across a reference, taken out by a History step or a branch switch, its table
+collapsed or unticked - the filter ends with it: the rows it hid show again and the Filter section no longer lists it
+("(no filters — all rows visible)" when it was the last). Ticking the field again brings no filter back; a filter
+added then starts with an empty search. A Shape switched to another table starts without filters. A diff Shape shows
+only the changed records by their Rank: with Rank unticked it hides none.
+
+**A record added is shown.** A record you add - Add record, Insert on a header, a value typed into an empty
+intersection - would often be hidden by the filters: a new record has no values yet. So each filter that would hide
+it ticks exactly the record's own value, and the status bar says so: "Filter Age now also shows (empty), so the new
+record is visible" (several filters: "Filter Age now also shows (empty), filter Home now also shows (no reference), so
+the new record is visible"). The tick comes from the add; nothing is copied from the filter into the record (a
+record added under a filter showing Age 9 alone is blank, not a 9), and a filter the record passes is not touched.
+Other records holding the ticked value show too - the tick is a perspective, not an exception for one record:
+untick the box and the record is hidden again. Save never writes a tick, and it is no History entry. A refused add
+ticks nothing; a value of the wrong kind typed into an empty intersection's reference cell takes its record back,
+and the tick with it.
+
+In a drilled Shape the drill's filters behave the same: Add record adds a blank record and ticks each drill filter's
+empty value; Insert on a data cell clones that record into the drilled cell (it passes every drill filter).
 
 **What a cell drag does.** The dragged record takes the values of the cell it is dropped on:
 - **Onto an empty cell of another group:** the record moves into that group.
@@ -229,11 +275,21 @@ you move around (arrow keys, clicks) and ends:
 - with the first thing typed or pasted into another cell - into its editor, or into a reference cell's
   list (opening either alone keeps the mark); editing the marked cell itself keeps it until its new value
   is saved, and the save ends it;
-- with any change of the data or of the Shape's perspective - an inserted or deleted record, a cell set
-  (typed, picked, toggled), a drag that moves a cell, a commit, a history step, and a change made in
-  another Shape of the same table too; a filter, a sort, a regroup, a level change, a switch of the
+- with a change to anything its Shape reads - a value it shows, groups on, filters or sorts by, or
+  reaches through a reference - made in any Shape, by any kind of write: typed, Ctrl+T / Ctrl+U, a
+  checkbox, a drag, a reference picked from its list;
+- with anything that changes every Shape: a record, field or table added, deleted or renamed, a
+  record or field moved to another rank, a commit (including the one the first change after an
+  earlier commit opens, wherever that change is made), a history step in this Shape;
+- with a change of its perspective - a filter, a sort, a regroup, a level change, a switch of the
   Shape's table: the mark names a place in the grid, and such a change can move what is there;
+- in a Shape that shows a commit's changes, with any change at all (a paste or drop there is refused and says why -
+  that Shape writes nothing; the paste ends the mark all the same, as above);
 - when the Shape closes.
+
+It survives a change, in an open commit, to something its Shape does not read: a field of a table it
+does not reach, a field left out of its field tree, a field its field list holds as Unused, or a change
+on another branch - Ctrl+V then moves the cell, as nothing at that place moved.
 
 A paste in another Shape moves nothing; the status bar names the Shape the cut cell is in. With nothing
 marked, it says so and why a mark ends.

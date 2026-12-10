@@ -71,6 +71,8 @@ private def reported_shape
     vm.auto_size = true
     app.request_rebuild
     renderer.settle_rendering(app)
+    # The rebuild's matrix: the one taken above left with the old tree (it holds no cells any more)
+    vm = app.shapes.first.matrix_adapter.not_nil!.virtual_matrix.not_nil!
     labels = placed(vm)
     labels.size.should be >= 40                                # measured: 54
     labels.count { |p| p.box.height > 20.0 }.should be >= 3    # spanning labels - measured: 6

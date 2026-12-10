@@ -61,6 +61,7 @@ branch tips.
 | `current_commit` | Where new changes are written |
 | `metadata_commit` | Reserved for future use |
 | `version` | Increments on any context change (for cache invalidation) |
+| `read_only_reason` | Set for a window nothing may write through (`read_only_clone(reason)`); the store refuses every write in it with this reason |
 
 ### ContextStack
 
@@ -121,6 +122,18 @@ you were working in — at that branch's tip, even if that Shape is looking at a
 With no Shape open it starts at the newest tip reachable from where the file was loaded.
 A new table (paste or xlsx import, Shape > Edit) likewise lands on the invoking Shape's branch.
 
+## Show changes
+
+**Show changes** (History section, on a Shape at the open commit) opens a Shape on what the open commit changed:
+the changed cells highlighted, the records the commit deleted listed below the grid, only the changed records shown
+(**Show all records** shows every record). That Shape is **read-only**: nothing done in it changes the document -
+no typing, cut and paste, drag, Insert / Delete, Ctrl+U / Ctrl+T, no command of its menus, its configurator or its
+dialogs (rename, delete, add a field or a table, Factor out / in, Associate, Commit!, Paste clipboard as new table,
+Import). Each is refused, and the status bar says why: "This Shape shows a commit's changes and is read-only -
+Duplicate Shape (Ctrl+D) gives an editable one". Its perspective is its own to change - filters, the field list, a
+regroup, history steps. A Shape started from it - Duplicate Shape, a Drill, "-> Shape" in its pending changes - is
+an ordinary, editable Shape on the same commit.
+
 ## What Gets Committed
 
 | Committed (in history) | Not committed (volatile) |
@@ -137,11 +150,20 @@ A new table (paste or xlsx import, Shape > Edit) likewise lands on the invoking 
 - Clones the entire persistency state before the block
 - On exception: replaces the data with the clone and puts the commit position of the context the operation ran in
   back (a write on a closed commit opens a new one - that is taken back too); the version counters do NOT go back,
-  they move past every value reached inside, so no cache can mistake the restored state for one it saw
+  they move past every value reached inside, so no cache can mistake the restored state for one it saw; the version
+  the contents were written at (`content_version`, what the unsaved "*" compares) comes back with them, so a refused
+  act leaves a saved document saved
 - On success: the changes are kept
 
-It is used where a refusal can come partway through: inserting a record in a Shape (Ins / Insert record(s)),
-importing a sheet or pasting a new table, and a selective commit.
+It is used where a refusal can come partway through: inserting a record in a Shape (Ins / Insert record(s)), a value
+typed into an empty intersection (the record is made before the value's kind can be checked),
+importing a sheet or pasting a new table, and a selective commit. In a read-only window it refuses at once, before
+the clone: nothing moves, not even the counters (so the document is not marked unsaved).
+
+A filter's tick (doc/08 "Filters") is a perspective change, outside the store: no transaction takes it back. It is
+made only after the add succeeded, so a refused add ticks nothing; the one act that adds a record and then refuses
+(a value of the wrong kind typed into an empty intersection's reference cell) takes the tick back as its transaction
+takes the record back.
 
 ## See Also
 

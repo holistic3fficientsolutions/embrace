@@ -1,3 +1,5 @@
+require "spec"
+require "../../spec/spec_helper"
 require "./support/embrace_ui"
 
 # Ctrl+. in a Shape's grid types today's date as "YYYYMMDD " - exactly as if typed: at the caret while a cell is
@@ -16,48 +18,44 @@ private TWO_ANNAS = <<-EOT
     Anna | y
     EOT
 
-# Today as typed - both sides of a midnight the spec might run across.
-private def dated(&) : Array(String)
-    before = Time.local.to_s("%Y%m%d")
-    yield
-    [before, Time.local.to_s("%Y%m%d")].uniq
+# Today, as the wall clock the spec hands the app tells it
+private TODAY = "20260228"
+
+private def dated_ui(text : String) : EmbraceUI
+    ui = EmbraceUI.tables(text)
+    ui.app.wall_clock = -> { Time.local(2026, 2, 28, 23, 59, 0) }
+    ui
 end
 
 describe "Ctrl+. types today's date in a Shape's grid" do
     it "at the caret while a cell is being edited" do
-        ui = EmbraceUI.tables(PEOPLE)
+        ui = dated_ui(PEOPLE)
         shape = ui.shape("People")
-        dates = dated do
-            ui.type_in_cell(shape, 1, "Note", "abc")
-            ui.ui.press("Ctrl+Period") # to the editor holding the keyboard
-            ui.ui.type("meeting")
-            ui.ui.press("Enter")
-        end
-        dates.map { |d| "abc#{d} meeting" }.should contain(ui.cell_text(shape, 1, "Note"))
+        ui.type_in_cell(shape, 1, "Note", "abc")
+        ui.ui.press("Ctrl+Period") # to the editor holding the keyboard
+        ui.ui.type("meeting")
+        ui.ui.press("Enter")
+        ui.cell_text(shape, 1, "Note").should eq("abc#{TODAY} meeting")
     end
 
     it "starting an edit on the cell the cursor is on" do
-        ui = EmbraceUI.tables(PEOPLE)
+        ui = dated_ui(PEOPLE)
         shape = ui.shape("People")
-        dates = dated do
-            ui.focus_cell(shape, 1, "Note")
-            ui.ui.press("Ctrl+Period")
-            ui.ui.type("meeting")
-            ui.ui.press("Enter")
-        end
-        dates.map { |d| "#{d} meeting" }.should contain(ui.cell_text(shape, 1, "Note"))
+        ui.focus_cell(shape, 1, "Note")
+        ui.ui.press("Ctrl+Period")
+        ui.ui.type("meeting")
+        ui.ui.press("Enter")
+        ui.cell_text(shape, 1, "Note").should eq("#{TODAY} meeting")
     end
 
     # A cell holding only the date reads as a number - as if the digits were typed (the space is not kept).
     it "a cell given only the date holds it as a number" do
-        ui = EmbraceUI.tables(PEOPLE)
+        ui = dated_ui(PEOPLE)
         shape = ui.shape("People")
-        dates = dated do
-            ui.focus_cell(shape, 1, "Note")
-            ui.ui.press("Ctrl+Period")
-            ui.ui.press("Enter")
-        end
-        dates.should contain(ui.cell_text(shape, 1, "Note"))
+        ui.focus_cell(shape, 1, "Note")
+        ui.ui.press("Ctrl+Period")
+        ui.ui.press("Enter")
+        ui.cell_text(shape, 1, "Note").should eq(TODAY)
     end
 
     # The Shape's other text fields take no date: typed into the table picker it would open its list, filtered.

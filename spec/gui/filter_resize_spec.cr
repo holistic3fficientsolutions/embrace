@@ -1,7 +1,7 @@
 require "spec"
 require "../../spec/spec_helper"
 require "../../src/gui/embrace"
-require "../../src/debug-helper"
+require "../support/table_helpers"
 require "../../src/constants"
 require "crymble-ui/testing/test_renderer"
 require "./support/fixtures"
@@ -56,23 +56,11 @@ private def make_demo_app : EmbraceApp
     EOT
 end
 
-# The chip container has no id of its own — reach it through the filter row that does.
+# The chip container has no id of its own - reach it as the parent of the filter's first chip, its tristate "all"
+# box (the filter row holds another flow, its remove + search row, before the chips).
 private def chip_flow(app : EmbraceApp, col : Int32, shape_id : String) : CrymbleUI::FlowLayout
-    row = app.find("filter_row_#{col}_#{shape_id}") || raise "filter row for column #{col} not found"
-    found = nil.as(CrymbleUI::FlowLayout?)
-    walk = uninitialized Proc(CrymbleUI::Widget, Nil)
-    walk = ->(w : CrymbleUI::Widget) do
-        if w.is_a?(CrymbleUI::FlowLayout)
-            found ||= w.as(CrymbleUI::FlowLayout)
-        else
-            w.children.each { |c| walk.call(c) }
-        end
-        nil
-    end
-    walk.call(row)
-    f = found
-    raise "no FlowLayout inside filter row #{col}" if f.nil?
-    f
+    all = app.find("filter_all_#{col}_#{shape_id}") || raise "no \"all\" chip for column #{col}"
+    all.parent.as(CrymbleUI::FlowLayout)
 end
 
 describe "Filter chips re-flow when the shape panel is resized" do
@@ -88,7 +76,7 @@ describe "Filter chips re-flow when the shape panel is resized" do
         # The tester's steps: expand Filter, then "Add filter: Person".
         Fixtures.click(app, "filter_#{shape.id}")
         renderer.settle_rendering(app)
-        Fixtures.click(app, "filter_add_#{person_col}_#{shape.id}")
+        Fixtures.click(app, "filter_add_#{shape.column_id(person_col)}_#{shape.id}")
         renderer.settle_rendering(app)
 
         flow = chip_flow(app, person_col, shape.id)

@@ -65,7 +65,7 @@ class EmbraceApp < CrymbleUI::App
     def save_document(name : String) : Bool
         write_atomically(name, serialize_document) # in memory first: a serialization failure never touches the disk
         @filename = name
-        @last_save_version = @persistency.version
+        @last_save_version = @persistency.content_version
         set_statusbar_info("Saved #{name}")
         true
     rescue ex
@@ -90,11 +90,11 @@ class EmbraceApp < CrymbleUI::App
     # Keep the unsaved work of an app that is ending on an error (Recovery.guarded), and say how that went. Returns
     # the copy's path, or nil when nothing was unsaved or nothing could be kept. Never raises: it runs on the way out
     # of a crash and must not replace the error that caused it. Touches no widget - the UI may be what failed.
-    def write_recovery_copy(now : Time? = nil) : String?
-        return if @last_save_version == @persistency.version
+    def write_recovery_copy : String?
+        return if @last_save_version == @persistency.content_version
         path = nil
         Recovery.say(begin
-            path = recovery_copy(now || Time.local)
+            path = recovery_copy(@wall_clock.call)
             "Unsaved work kept in #{path}"
         rescue ex
             "Unsaved work not kept: #{ex.message}"
@@ -187,7 +187,7 @@ class EmbraceApp < CrymbleUI::App
         table_lid = @persistency.add_table("") # truth: un-named; displays as "(unnamed)" via display_name
         @persistency.add_field(table_lid, "")
         @persistency.add_record(table_lid)
-        @last_save_version = @persistency.version
+        @last_save_version = @persistency.content_version
     end
 
     private def do_newfile_demo
@@ -269,7 +269,7 @@ class EmbraceApp < CrymbleUI::App
             EOT
             clear_shapes
             shape_add
-            @last_save_version = @persistency.version
+            @last_save_version = @persistency.content_version
             set_statusbar_info("New file (demo)")
             request_rebuild
         end
@@ -288,7 +288,7 @@ class EmbraceApp < CrymbleUI::App
             fresh.context.current_commit = leaf # set the leaf on FRESH before shape_add clones its context
         end
         @persistency = fresh
-        @last_save_version = @persistency.version
+        @last_save_version = @persistency.content_version
         clear_shapes
         shape_add
         @filename = name
@@ -420,7 +420,7 @@ class EmbraceApp < CrymbleUI::App
     end
 
     private def protect_unsaved_changes(message : String, &block : ->)
-        if @last_save_version == @persistency.version
+        if @last_save_version == @persistency.content_version
             yield
         else
             ask("You have unsaved changes - are you sure to #{message}?", &block)

@@ -70,9 +70,9 @@ describe "the cut-content marker over embrace's own cell backgrounds" do
     CrymbleUI::Widget.measure_text(CELL_LONG, 14.0).width.should be > 0.0
   end
 
-  {% for theme in ["dark", "light"] %}
-    context "in the {{theme.id}} theme" do
-      before_each { CrymbleUI::Theme.set({{theme.id.symbolize}}) }
+  %i(dark light).each do |theme|
+    context "in the #{theme} theme" do
+      before_each { CrymbleUI::Theme.set(theme) }
       after_each { CrymbleUI::Theme.set(:light) } # crymbleui's own default (theme.cr)
 
       it "is derived from a diff-highlighted cell's own colour" do
@@ -105,7 +105,7 @@ describe "the cut-content marker over embrace's own cell backgrounds" do
         end
       end
     end
-  {% end %}
+  end
 
   it "would notice a marker derived from the wrong backdrop" do
     # Validates the instrument: the assertions above must be ABLE to fail. Deriving from the

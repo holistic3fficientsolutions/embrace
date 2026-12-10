@@ -1,7 +1,7 @@
 require "spec"
 require "../../spec/spec_helper"
 require "../../src/gui/embrace"
-require "../../src/debug-helper"
+require "../support/table_helpers"
 require "../../src/constants"
 require "crymble-ui/testing/test_renderer"
 require "./support/fixtures"
@@ -72,7 +72,7 @@ end
 # The fieldlist row showing a name that contains `part` and starts with `prefix`.
 private def fl_row(shape, prefix : String, part : String) : Int32
     adapter = shape.fieldlist_adapter.not_nil!
-    names = (0...adapter.size).map { |ri| adapter.cell_read({ri, GUI::Widget::FieldlistConstants::ColumnIndices::Name}).to_s }
+    names = (0...adapter.size).map { |ri| adapter.cell_read({ri, Table::Lazy::Pivot::FieldlistColumns::Name}).to_s }
     matches = names.each_index.select { |ri| names[ri].starts_with?(prefix) && names[ri].includes?(part) }.to_a
     raise "#{matches.size} fieldlist rows '#{prefix}...#{part}' in #{names}" unless matches.size == 1
     matches.first

@@ -1,3 +1,5 @@
+require "spec"
+require "../../spec/spec_helper"
 require "./support/embrace_ui"
 
 # What a rebuild costs below the caches: each cache keys on what it actually reads. A VirtualTable reads its Shape's
@@ -52,7 +54,8 @@ describe "a rebuild where nothing changed" do
 end
 
 describe "a cell edit, with one Shape open" do
-    it "rebuilds its table once and leaves the field tree and the table picker alone" do
+    # The second edit lands in the commit the first one left open: a value write, which patches the table.
+    it "rebuilds no table and leaves the field tree and the table picker alone" do
         ui = EmbraceUI.tables(ROWS)
         shape = ui.shape("T")
         ui.type_into_cell(shape, 1, "A", "x") # the first edit; its effects settle here
@@ -62,7 +65,7 @@ describe "a cell edit, with one Shape open" do
                 pickers = delta(picker_rebuilds) { ui.type_into_cell(shape, 2, "A", "y") }
             end
         end
-        tables.should eq(1)
+        tables.should eq(0)
         trees.should eq(0)
         pickers.should eq(0)
         ui.cell_text(shape, 2, "A").should eq("y") # control: the edit landed
@@ -114,7 +117,9 @@ describe "every change the metadata caches read still reaches them" do
 end
 
 describe "two Shapes on different commits" do
-    it "each shows its own commit; an edit in one rebuilds each table once" do
+    # The edit lands in the commit A's last Commit! opened: a value write - A's table patches it, and B, at a commit
+    # before, does not see it. Neither table re-derives.
+    it "each shows its own commit; an edit in one rebuilds neither table" do
         ui = EmbraceUI.tables(ROWS)
         a = ui.shape("T")
         ui.type_into_cell(a, 1, "A", "x"); ui.shape_menu(a, :commit)
@@ -123,10 +128,14 @@ describe "two Shapes on different commits" do
         b = ui.app.shapes.last
         2.times { b.navigate_history(-1) } # back to the commit holding "x"
         ui.app.request_rebuild
+        ui.ui.settle # the frame that shows it (a read settles nothing)
         ui.cell_text(b, 1, "A").should eq("x")
         ui.cell_text(a, 1, "A").should eq("y")
+        meta = ui.app.persistency.meta_version
         tables = delta(vt_rebuilds) { ui.type_into_cell(a, 2, "A", "z") }
-        tables.should eq(2) # A's and B's: the edit's version reaches every table (the global term)
+        ui.app.persistency.meta_version.should eq(meta) # control: the edit opened no commit
+        tables.should eq(0)
+        ui.cell_text(a, 2, "A").should eq("z")
         ui.cell_text(b, 1, "A").should eq("x")
     end
 end

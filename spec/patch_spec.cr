@@ -1,20 +1,6 @@
 require "spec"
 require "../src/patch"
 
-describe Array do
-    it "works" do
-        a = %w(eins zwei drei)
-        a.disambiguate!
-        a.should eq %w(eins zwei drei)
-        a = %w(eins zwei eins)
-        a.disambiguate!
-        a.should eq %w(eins__1 zwei eins__2)
-        a = %w(eins__12 zwei eins)
-        a.disambiguate!
-        a.should eq %w(eins__1 zwei eins__2)
-    end
-end
-
 describe Object do
     it "works" do
         a = ["foo", "bar", 42, 43]

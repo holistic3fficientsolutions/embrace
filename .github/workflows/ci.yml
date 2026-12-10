@@ -18,16 +18,29 @@ on:
   push:
     branches: [ main, master ]
   pull_request:
+  # The scorecard's planted run (crymble-ui's docs/perf/README.md): a plant built into the default build must turn the
+  # scorecard step red here - the proof that CI's gate gates. It gates only while the crymble-ui installed here is the
+  # one perf/budgets.yml was rebased against. Run by hand: Actions -> CI -> Run workflow.
+  workflow_dispatch:
+    inputs:
+      plant:
+        description: "a scorecard plant to build in - its counters must go OVER here (none: a normal run)"
+        type: choice
+        options: [none, draw, damage, layout]
+        default: none
 
 jobs:
   linux:
-    runs-on: ubuntu-latest
+    # pinned: Ubuntu 26.04 (glibc 2.43), the OS the work and crymble-ui's scorecard budgets are done on - local == CI.
+    # crymble-ui's vendored SFML runs on it; only its audio module wants libFLAC.so.12 (26.04 has .so.14), and nothing
+    # here links audio.
+    runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@v4
 
       - uses: crystal-lang/install-crystal@v1
         with:
-          crystal: "1.20.0"
+          crystal: "1.22.2"
 
       - name: Install SFML 3 build + runtime libraries
         run: |
@@ -35,7 +48,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             libgl1-mesa-dev libopenal1 libfreetype6 \
             libx11-6 libxrandr2 libxcursor1 libxi6 libudev1 \
-            libvorbisfile3 libflac12
+            libvorbisfile3 libpcre2-dev libyaml-dev
 
       - name: shards install
         run: shards install
@@ -59,6 +72,22 @@ jobs:
       - name: Specs (GUI, -Dverify_bounds)
         run: tools/verify-bounds-gui.sh
 
+      # THE SCORECARD, its deterministic columns (crymble-ui's docs/perf/README.md): the GPU ledger and the renderer's
+      # counters, gated exactly against perf/budgets.yml - while the crymble-ui installed here is the one the budgets
+      # were rebased against; another is reported ungated ("rebase core against the published crymble-ui"). The CPU
+      # columns are reported, never gated here: this compiler and CPU are not the budgets' build, and the runner has no
+      # perf_event (--no-cpu).
+      - name: Scorecard (ledger and renderer columns)
+        timeout-minutes: 20
+        env:
+          PLANT: ${{ github.event.inputs.plant }} # an env, never pasted into the script
+        run: |
+          if [ -n "$PLANT" ] && [ "$PLANT" != "none" ]; then
+            tools/scorecard.sh --no-cpu --plant "$PLANT"
+          else
+            tools/scorecard.sh --no-cpu
+          fi
+
   windows:
     runs-on: windows-latest
     steps:
@@ -66,7 +95,7 @@ jobs:
 
       - uses: crystal-lang/install-crystal@v1
         with:
-          crystal: "1.20.0"
+          crystal: "1.22.2"
 
       - uses: ilammy/msvc-dev-cmd@v1
 

@@ -1,14 +1,13 @@
-require "spec"
-require "../../../spec/spec_helper"
 require "../../../src/gui/embrace"
-require "../../../src/debug-helper"
+require "../../support/table_helpers"
 require "../../../src/constants"
 require "crymble-ui/testing/test_renderer"
 require "crymble-ui/testing/gui_test_helpers"
 
 # Fixtures - no Driver: building state, and real-input clicks (Fixtures.click); EmbraceUI - Driver acts (embrace_ui.cr).
 # Build with Fixtures, act with EmbraceUI. Building state here: tables, an app, a Shape, a pivot arrangement, the
-# field list opened, a grid cell found.
+# field list opened, a grid cell found. No spec either: each spec requires "spec" and spec_helper itself, so a
+# program that is no spec - the scorecard (tools/scorecard) - builds its state here too.
 #
 # A helper two spec files need lives here or there, never twice (spec/gui/spec_helper_copies_spec.cr checks it);
 # a spec's own DATA stays in the spec. Types are written from the top (`::Persistency`), so nothing here leans on
@@ -34,22 +33,34 @@ module Fixtures
     # The Shapes are placed at the first build, against the window the app declares (1200x900), whatever size the
     # renderer then gives it.
     def self.app(text : String, open : String? = nil, title : String? = nil, shapes : Int32 = 1) : {EmbraceApp, Lids}
+        table = open || text.lines.first.strip
+        app_on(text, Array.new(shapes, table), title)
+    end
+
+    # The same with one Shape per name in `tables`, in that order - a table named twice gets two Shapes.
+    def self.app_on(text : String, tables : Array(String), title : String? = nil) : {EmbraceApp, Lids}
         app = EmbraceApp.new
         lids = read_tables(app.persistency, text)
-        table = open || text.lines.first.strip
-        lid = lids[table]?.try(&.as(::Persistency::TableLID)) ||
-              raise ArgumentError.new("no table '#{table}' in the fixture; names: #{lids.keys.join(", ")}")
         app.shapes.clear
-        shapes.times { app.shapes << ShapeState.new(title || table, app.persistency, app.persistency.context.clone, lid) }
+        tables.each do |table|
+            lid = lids[table]?.try(&.as(::Persistency::TableLID)) ||
+                  raise ArgumentError.new("no table '#{table}' in the fixture; names: #{lids.keys.join(", ")}")
+            app.shapes << ShapeState.new(title || table, app.persistency, app.persistency.context.clone, lid)
+        end
         app.request_rebuild
         {app, lids}
     end
 
     # An app on one generated table T (A | B | C, `rows` records "a1 | b1 | c1", ...) with `shapes` Shapes on it -
-    # for specs that count what a rebuild does as data and Shapes grow.
-    def self.generated_app(*, rows : Int32, shapes : Int32) : EmbraceApp
+    # for specs that count what a rebuild does as data and Shapes grow; with `unrelated` Shapes more on a second
+    # generated table U (X | Y, as many records), which no Shape on T reaches - opt-in, so a scenario without it
+    # keeps its fixture.
+    def self.generated_app(*, rows : Int32, shapes : Int32, unrelated : Int32 = 0) : EmbraceApp
         records = (1..rows).map { |i| "a#{i} | b#{i} | c#{i}" }.join("\n")
-        app(["T", "A | B | C", records].join("\n"), shapes: shapes)[0]
+        text = ["T", "A | B | C", records].join("\n")
+        return app(text, shapes: shapes)[0] if unrelated == 0
+        others = (1..rows).map { |i| "x#{i} | y#{i}" }.join("\n")
+        app_on([text, "", "U", "X | Y", others].join("\n"), Array.new(shapes, "T") + Array.new(unrelated, "U"))[0]
     end
 
     private CITIES_PERSONS = <<-EOT
@@ -131,9 +142,9 @@ module Fixtures
     private def self.arrange(shape : ShapeState, rows : Array(String), levels : Hash(String, Int32)?,
                              columns : Array(String), aggregates : Array(String)) : Nil
         fl = shape.fieldlist.not_nil!
-        name_col = Table::Lazy::Fieldlist::ColumnIndices::Name.value
-        class_col = Table::Lazy::Fieldlist::ColumnIndices::Class.value
-        level_col = Table::Lazy::Fieldlist::ColumnIndices::Level.value
+        name_col = Table::Lazy::Pivot::FieldlistColumns::Name.value
+        class_col = Table::Lazy::Pivot::FieldlistColumns::Class.value
+        level_col = Table::Lazy::Pivot::FieldlistColumns::Level.value
         names = (0...fl.size[0]).map { |ri| fl[[ri, name_col]] } # size first: it brings the fieldlist up to date
         row_of = ->(name : String) do
             hits = names.each_index.select { |ri| names[ri] == name }.to_a
@@ -183,6 +194,34 @@ module Fixtures
         renderer.settle_rendering(app)
     end
 
+    # === The model part of a cell edit (no app rebuild, no grid) ===
+
+    # The cell of the Shape's pivot (its matrix_userdata_rc) that holds this value.
+    def self.pivot_cell(shape : ShapeState, value : String) : Array(Int32)
+        shape.persistency.with_context(shape.context) do
+            rc = shape.matrix_userdata_rc.not_nil!
+            rows, cols = rc.size
+            (0...rows).each { |r| (0...cols).each { |c| return [r, c] if rc[[r, c]]? == value } }
+        end
+        raise ArgumentError.new("no pivot cell holds #{value.inspect}")
+    end
+
+    # The rows of every Shape a model edit reads after its write: a screenful.
+    MODEL_EDIT_WINDOW = 40
+
+    # `value` written to `cell` of the `edited` Shape's pivot (Hierarchic#[]=, where the grid's editor lands), then
+    # MODEL_EDIT_WINDOW rows read in every Shape of the app: what an edit costs below the grids.
+    def self.model_edit(app : EmbraceApp, edited : ShapeState, cell : Array(Int32), value : String) : Nil
+        app.persistency.with_context(edited.context) { edited.matrix_userdata_rc.not_nil![cell] = value }
+        app.shapes.each do |shape|
+            app.persistency.with_context(shape.context) do
+                rc = shape.matrix_userdata_rc.not_nil!
+                cols = rc.size[1]
+                MODEL_EDIT_WINDOW.times { |r| cols.times { |c| rc[[r, c]]? } }
+            end
+        end
+    end
+
     # === Grid cells (the adapter, in scroll order) ===
 
     # The first cell that is no header, not empty and no reference.
@@ -218,5 +257,13 @@ module Fixtures
     # claim is that path; a use-case act goes through EmbraceUI's Driver instead.
     def self.click(app : CrymbleUI::App, id : String) : Nil
         click_on(app, app.find(id) || raise ArgumentError.new("no widget #{id}"))
+    end
+end
+
+# Test-only: a filter row's search text set without the input - the SHARED Source the "search…" input adopts (bind:),
+# auto-created by the block default as a keystroke would. Keyed {Shape id, the filter's column id}.
+class EmbraceApp
+    def commit_filter_search(key : {String, Int32}, value : String) : Nil
+        @filter_search[key].set(value)
     end
 end

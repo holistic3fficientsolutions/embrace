@@ -19,7 +19,6 @@
 imgui.ini
 /coverage/
 /doc/obsidian/embrace/.obsidian/
-generated-error*
 .~*
 dump_*.txt
 *.embrace

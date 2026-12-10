@@ -1,7 +1,7 @@
 require "spec"
 require "../../spec/spec_helper"
 require "../../src/gui/embrace"
-require "../../src/debug-helper"
+require "../support/table_helpers"
 require "../../src/constants"
 require "crymble-ui/testing/test_renderer"
 require "./support/fixtures"
@@ -38,7 +38,7 @@ end
 private def fieldlist_names(shape) : Array(String)
   fa = shape.fieldlist_adapter.not_nil!
   (0...fa.size).map do |ri|
-    fa.cell_read({ri, GUI::Widget::FieldlistConstants::ColumnIndices::Name}).to_s
+    fa.cell_read({ri, Table::Lazy::Pivot::FieldlistColumns::Name}).to_s
   end
 end
 
@@ -79,8 +79,8 @@ describe "Bug report #2: Field List stale after 'take field names from record'" 
 
     # A Field List memory write (what a drag/move does) must not disturb names.
     fa = shape.fieldlist_adapter.not_nil!
-    rank0 = fa.cell_read({0, GUI::Widget::FieldlistConstants::ColumnIndices::Rank})
-    fa.cell_assign({0, GUI::Widget::FieldlistConstants::ColumnIndices::Rank}, rank0)
+    rank0 = fa.cell_read({0, Table::Lazy::Pivot::FieldlistColumns::Rank})
+    fa.cell_assign({0, Table::Lazy::Pivot::FieldlistColumns::Rank}, rank0)
     shape.update(true)
     app.request_rebuild
     renderer.settle_rendering(app)

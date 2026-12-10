@@ -2,7 +2,7 @@ require "spec"
 require "./spec_helper"
 require "../src/persistency"
 require "../src/virtualtable"
-require "../src/debug-helper"
+require "./support/table_helpers"
 require "../src/gui/tablefieldpicker"
 
 include Persistency

@@ -18,7 +18,7 @@ module Interface::Persistency
   include ::Persistency
 end
 require "../constants"
-require "../debug-helper" # for TableReader
+require "../table_reader" # the demo document
 
 SCREENSHOT_MODE = {{ flag?(:screenshot_mode) }}
 
@@ -49,7 +49,10 @@ class EmbraceApp < CrymbleUI::App
     getter persistency : Persistency::Default
     getter shapes : Array(ShapeState)
     getter filename : String?          # the open document's path (nil = unsaved); drives ^S enablement
-    getter last_save_version : Int32   # @persistency.version at last successful save; unsaved-changes guard
+    getter last_save_version : Int32   # @persistency.content_version at last successful save; unsaved-changes guard
+    # Where the date and the time of day come from (Ctrl+.'s date, a recovery copy's name): the machine's, unless a
+    # spec hands in one of its own - a spec's verdict never reads the machine's calendar.
+    property wall_clock : -> Time = -> { Time.local }
 
     # Theme state
     @dark_theme : Bool = true
@@ -66,9 +69,10 @@ class EmbraceApp < CrymbleUI::App
     @statusbar_priority_remaining : Int32 = 0
     @statusbar_priority_text : String = ""
     @statusbar_timer_id : Int32? = nil
+    # A defect of the build crymble-ui detected (a miscompile), as its Display error's details: kept for
+    # Help > About, where they can be read and copied - a Windows -Dgui build has no console for its STDERR line.
+    @defect_details : String? = nil
     @filter_search_timer_id : Int32? = nil # debounce: rebuild the filter chips once after typing pauses
-    @last_hover_cell : {Int32, Int32}? = nil
-    @last_hover_cell_name : String = ""
     @last_hover_widget : CrymbleUI::Widget? = nil
     @last_hover_widget_text : String? = nil
     getter hover_text_walks = 0 # test instrument: parent-chain hover_text walks
@@ -101,29 +105,35 @@ class EmbraceApp < CrymbleUI::App
 
     # Per-shape deferred-commit state: which tables are UNCHECKED (= should
     # float to the next open commit instead of being committed now). Keyed by
-    # {shape_id, table_lid}. Unchecked = present in the set. Cleared on Commit!.
+    # {shape_id, table_lid}. Unchecked = present in the set. Cleared on Commit!, and with its Shape (forget_shape).
     @commit_deferred : Set({String, TableLID}) = Set({String, TableLID}).new
 
     # Per-filter-row text search — narrows which distinct-value checkboxes are visible in the filter
-    # UI. Keyed by {shape_id, column_index}, ephemeral. Each value is a Source(String) the "search…"
-    # TextInput adopts via bind: (two-way — an edit writes the Source, no callback/rebuild). A missing
-    # key auto-creates + STORES a Source("") (no filter); storing (not a shared default) gives the
-    # stable per-key identity bind: needs across rebuilds. Bounded: dropped on filter remove / clear-all.
+    # UI. Keyed by {shape_id, the filter's column id} (so it follows its field), ephemeral. Each value is a
+    # Source(String) the "search…" TextInput adopts via bind: (two-way — an edit writes the Source, no
+    # callback/rebuild). A missing key auto-creates + STORES a Source("") (no filter); storing (not a shared default)
+    # gives the stable per-key identity bind: needs across rebuilds. Bounded: the Filter section's build drops each
+    # key of its Shape that names no filter (removed, cleared, or ended with its field), so a filter added starts with
+    # none; and all with the Shape (forget_shape).
     @filter_search : Hash({String, Int32}, CrymbleUI::Source(String)) = Hash({String, Int32}, CrymbleUI::Source(String)).new { |h, k| h[k] = CrymbleUI::Source(String).new("") }
 
-    # Test-facing helper: set a per-filter-row search string programmatically
-    # without routing through the on_text input callback. Used by filter_ui_spec.
-    def commit_filter_search(key : {String, Int32}, value : String) : Nil
-        @filter_search[key].set(value) # the block-default auto-creates the cell; writes the SHARED bound Source
+    # The Shape's state the app keeps by its id - its tables deferred from the next commit, its filters' searches -
+    # ends with the Shape (close_shape, clear_shapes): the id is "shape_<object_id>", an address a later Shape can
+    # be given, which would open with the closed one's selection and searches.
+    private def forget_shape(shape : ShapeState) : Nil
+        @commit_deferred.reject! { |sid, _| sid == shape.id }
+        @filter_search.reject! { |key, _| key[0] == shape.id }
     end
 
     # Compile-time-embedded logo, served from memory (CWD-independent); the GPU
     # texture is created lazily by the renderer on first draw. Pair with image(...).
     LOGO_IMAGE = embed_image("resources/logo-embrace-h3o.png")
+    # Where a defect of the build is to be reported (display text only).
+    DEFECT_REPORT_AT = "https://github.com/holistic3fficientsolutions/embrace/issues"
     def initialize
         CrymbleUI::Theme.set(:dark)
         update_bg_color
-        @last_save_version = @persistency.version
+        @last_save_version = @persistency.content_version
         @persistency.contexts.pop # clear stack
         do_newfile_empty_impl
         shape_add
@@ -131,41 +141,42 @@ class EmbraceApp < CrymbleUI::App
             set_statusbar_warning(msg)
             nil
         }
-        on_hover_change do
-            if @statusbar_priority_remaining <= 0
-                text = hover_text_for(hovered_widget)
-                # Matrix cells: check by position, cache cell to avoid redundant cell_get_name
-                if text.nil? && (pos = @last_mouse_position)
-                    @shapes.each do |shape|
-                        if (adapter = shape.matrix_adapter) && (vm = adapter.virtual_matrix)
-                            if vm.absolute_bounds.contains_point(pos)
-                                if cell = vm.point_to_cell(pos)
-                                    if cell != @last_hover_cell
-                                        @last_hover_cell = cell
-                                        @last_hover_cell_name = adapter.cell_get_name(cell[0], cell[1])
-                                    end
-                                    text = @last_hover_cell_name
-                                    break
-                                end
-                            end
-                        end
-                    end
-                else
-                    @last_hover_cell = nil
-                end
-                new_text = text || ""
-                if new_text != @statusbar_text
-                    @statusbar_text = new_text
-                    if sb = find("statusbar").as?(CrymbleUI::StatusBar)
-                        sb.text = new_text
-                    end
-                end
+        @on_display_error = ->(msg : String, kind : CrymbleUI::DisplayErrorKind, details : String?) {
+            if kind.defect?
+                request_rebuild unless details == @defect_details # an open About shows them
+                @defect_details = details
+                set_statusbar_warning("#{msg} (report at #{DEFECT_REPORT_AT}; Embrace #{Constant::Version}; details: Help > About)")
+            else
+                set_statusbar_warning(msg)
             end
+            nil
+        }
+        on_hover_change do
+            next if @statusbar_priority_remaining > 0 # a message shows; it ends by showing the hover text then
+            text = hover_status_text
+            next if text == @statusbar_text
+            @statusbar_text = text
+            find("statusbar").as?(CrymbleUI::StatusBar).try { |sb| sb.text = text } # its colour is the hover text's already
         end
     end
 
-    # Walk up parent chain to find nearest hover_text or matrix cell name
-    # Walk up parent chain to find nearest hover_text
+    # The status bar's text for what is under the mouse: the hovered widget's hover text (the nearest up its chain),
+    # else the name of the grid cell under the mouse - in the grid the hit test found, so the one in front: never a
+    # grid behind another panel or under a popup.
+    private def hover_status_text : String
+        widget = hovered_widget
+        hover_text_for(widget) || grid_cell_name(widget) || ""
+    end
+
+    # The name of the cell under the mouse when `widget` is a Shape's grid (a file dialog's grid names none), read
+    # afresh: what a cell is changes under a resting mouse (a rename, a column deselected, a history step), so no key
+    # short of everything the name reads could memoise it; the read is a lookup.
+    private def grid_cell_name(widget : CrymbleUI::Widget?) : String?
+        return unless (grid = widget.as?(CrymbleUI::VirtualMatrix)) && (at = @last_mouse_position)
+        return unless adapter = grid.adapter.as?(SimpleMatrixAdapter(Cell, BaseCell, FieldlistCell))
+        grid.point_to_cell(at).try { |(row, col)| adapter.cell_get_name(row, col) }
+    end
+
     # Memoise the parent-chain hover_text walk by hovered-WIDGET identity. The
     # hover callback fires on EVERY mouse-move (position-dependent widgets need
     # it), but a widget's hover_text is invariant while you stay on it — so the
@@ -204,7 +215,7 @@ class EmbraceApp < CrymbleUI::App
     # "*book.embrace - H3O Embrace®". The same unsaved test as protect_unsaved_changes; "untitled" as the recovery copy.
     private def window_title : String
         name = @filename.try { |f| File.basename(f) } || "untitled"
-        "#{"*" unless @last_save_version == @persistency.version}#{name} - H3O Embrace®"
+        "#{"*" unless @last_save_version == @persistency.content_version}#{name} - H3O Embrace®"
     end
 
     def build : CrymbleUI::Widget
@@ -218,7 +229,7 @@ class EmbraceApp < CrymbleUI::App
                     menu_item("New file (demo)", id: "mi_file_new_demo") { do_newfile_demo }
                     menu_item("Load file...", id: "mi_file_load") { do_load }
                     menu_item("Save file as...", id: "mi_file_save_as") { do_save_as }
-                    save_item = menu_item("Save file", "^S", id: "mi_file_save") { do_save(@filename.not_nil!) if @filename }
+                    save_item = menu_item("Save file", "^S", id: "mi_file_save") { do_save(@filename.not_nil!) } # greyed while there is no file: its click and ^S do not act
                     save_item.enabled = !@filename.nil?
                     menu_item("Quit", "^Q", id: "mi_file_quit") { do_quit }
                 end
@@ -280,6 +291,15 @@ class EmbraceApp < CrymbleUI::App
                             text("Commercial & Enterprise licensing: h3o.de")
                             text("Patent pending")
                             text("H3O Embrace® is a registered trademark")
+                            if details = @defect_details
+                                text("")
+                                text("This build has a known defect - please report it at #{DEFECT_REPORT_AT} with:")
+                                text(details) # as crymble-ui gives them; the version and build are above
+                                button("Copy defect details", id: "about_copy_defect") do
+                                    CrymbleUI::Widget.clipboard.text = defect_report(details)
+                                    set_statusbar_info("Defect details copied")
+                                end
+                            end
                             text("")
                             text("Using:")
                             text("CrymbleUI (version #{CrymbleUI::VERSION}, MIT license)")
@@ -392,7 +412,7 @@ class EmbraceApp < CrymbleUI::App
             while holder && !holder.same?(vm)
                 holder = holder.parent
             end
-            keyboard.type_text(Time.local.to_s("%Y%m%d "), self) if holder
+            keyboard.type_text(@wall_clock.call.to_s("%Y%m%d "), self) if holder
         end
     end
 
@@ -408,10 +428,14 @@ class EmbraceApp < CrymbleUI::App
         request_rebuild
     end
 
-    # A Shape panel's size. Tests shrink it via env var so small-viewport regression scenarios (e.g. Amanita rank
-    # blank when the matrix overflows) reproduce without manual resizing.
+    # A Shape panel's size. EMBRACE_SHAPE_PANEL_WIDTH / _HEIGHT shrink it (read once: a Shape panel is built on every
+    # rebuild, and every getenv scans the whole environment); a spec sets it here, so small-viewport regression
+    # scenarios (e.g. Amanita rank blank when the matrix overflows) reproduce without manual resizing.
+    class_property shape_panel_size : {Float64, Float64} = {ENV["EMBRACE_SHAPE_PANEL_WIDTH"]?.try(&.to_f) || 1100.0,
+                                                           ENV["EMBRACE_SHAPE_PANEL_HEIGHT"]?.try(&.to_f) || 750.0}
+
     private def shape_panel_size : {Float64, Float64}
-        {ENV["EMBRACE_SHAPE_PANEL_WIDTH"]?.try(&.to_f) || 1100.0, ENV["EMBRACE_SHAPE_PANEL_HEIGHT"]?.try(&.to_f) || 750.0}
+        EmbraceApp.shape_panel_size
     end
 
     # A new Shape opens one step (20 px right and down) past the newest open Shape, as far as the window has room:
@@ -445,6 +469,7 @@ class EmbraceApp < CrymbleUI::App
             a.on_refused = ->(message : String) { set_statusbar_warning(message); nil }
             a.on_cell_edit = ->(row : Int32, col : Int32) { cell_edit_started(shape, {row, col}); nil }
         end
+        shape.on_info = ->(message : String) { set_statusbar_info(message); nil }
         place_shape(shape) unless shape.placed?
         panel_width, panel_height = shape_panel_size
         # The keyboard's home in a Shape is its grid (its table picker while it has none): where the keyboard lands
@@ -514,12 +539,11 @@ class EmbraceApp < CrymbleUI::App
                     menu_item("Add record", "^R", id: "mi_add_record_#{shape.id}") { shape.add_record; request_rebuild }
                 end
                 menu("View") do
-                    # ^M is handled by sfml_renderer — show label only, no shortcut registration
+                    # Its ^M is its click (a shown shortcut takes the chord before the library's maximize built-in);
+                    # the panel in front maximizes through its own act, as the built-in's does (a disabled one does not)
                     maximize_item = menu_item("(De-)Maximize", "^M", id: "mi_maximize_#{shape.id}")
                     maximize_item.on_click_action = -> {
-                        if panel = root.try(&.find_topmost_panel)
-                            panel.toggle_maximize
-                        end
+                        root.try(&.find_topmost_panel).try { |panel| panel.act { panel.toggle_maximize } }
                         nil
                     }
                     menu_item("Duplicate Shape", "^D", id: "mi_duplicate_#{shape.id}") do
@@ -564,11 +588,12 @@ class EmbraceApp < CrymbleUI::App
                         build_matrix_section(shape)
                     end
                 else
-                    # Tab mode: the perspective gets the whole panel. History stays ABOVE the
-                    # strip — it is navigation, and its effect on the grid is as immediate as the
-                    # configurator's, so hiding it would cost the very thing the one-page layout
-                    # protects. Both pages are built, so the config tab's widgets stay findable
-                    # and its keyboard shortcuts keep firing while the perspective is forward.
+                    # Tab mode: the perspective gets the whole panel; the history goes on the Config
+                    # tab with the rest. Both pages are built, so the Config tab's widgets stay
+                    # findable - but a widget that is not shown does not act (crymble-ui), so while
+                    # the perspective is forward its buttons do nothing. What must keep working
+                    # there is the panel's: the history's chords are this panel's actions
+                    # (Alt+Left / Alt+Right, registered above), as are the cell ops' and the menubar's.
                     expanded do
                         tabs(id: "shape_tabs_#{shape.id}") do
                             tab("Perspective") do
@@ -627,9 +652,17 @@ class EmbraceApp < CrymbleUI::App
         build_filter_section(shape, open: open)
     end
 
+    # A row of controls in the Shape panel, its label first: a flow, so it wraps where the panel is narrower than
+    # it and never widens the panel past its widest unbreakable item (a control, or a glued group - an hstack).
+    # Each wrapped row centres its children, so a label sits level with the taller controls beside it.
+    private def control_row(spacing : Float64 = 5.0, &block) : Nil
+        flow(hspacing: spacing, &block)
+        nil
+    end
+
     private def build_history_section(shape : ShapeState, open : Bool = false) : Nil
         tn = tree_node("History selection", expanded: open, id: "history_#{shape.id}") do
-            hstack(spacing: 5.0) do
+            control_row do
                 text("Branch:")
                 branch_names = shape.branch_names
                 if branch_names.size > 0
@@ -642,13 +675,16 @@ class EmbraceApp < CrymbleUI::App
                 commit_idx = shape.current_commit_index
                 path_size = shape.commit_path.size
 
-                nav_back = button("<", padding: 3.0, id: "hist_back_#{shape.id}") { shape.navigate_history(-1); request_rebuild }
-                nav_back.enabled = commit_idx > 0
+                # "< 1/5 >" is one unbreakable item: the row never wraps inside it
+                hstack(spacing: 5.0) do
+                    nav_back = button("<", padding: 3.0, id: "hist_back_#{shape.id}") { shape.navigate_history(-1); request_rebuild }
+                    nav_back.enabled = commit_idx > 0
 
-                text("#{commit_idx + 1}/#{path_size} #{shape.is_last_commit? ? "(open)" : "(closed)"}")
+                    text("#{commit_idx + 1}/#{path_size} #{shape.is_last_commit? ? "(open)" : "(closed)"}", id: "hist_pos_#{shape.id}")
 
-                nav_fwd = button(">", padding: 3.0, id: "hist_fwd_#{shape.id}") { shape.navigate_history(1); request_rebuild }
-                nav_fwd.enabled = !shape.is_last_commit?
+                    nav_fwd = button(">", padding: 3.0, id: "hist_fwd_#{shape.id}") { shape.navigate_history(1); request_rebuild }
+                    nav_fwd.enabled = !shape.is_last_commit?
+                end
 
                 button("Commit!", padding: 3.0, id: "commit_#{shape.id}") do
                     # Gather the table LIDs the user unchecked for this shape
@@ -775,7 +811,7 @@ class EmbraceApp < CrymbleUI::App
     private def build_table_section(shape : ShapeState, open : Bool = true) : Nil
         tn = tree_node("Table selection", expanded: open, id: "table_#{shape.id}") do
             picker = shape.widget_table_picker
-            hstack(spacing: 5.0) do
+            control_row do
                 text("Table:")
                 cb = combo_box(items: picker.names, selected: picker.lid_index, width: 200.0, id: "tablepick_#{shape.id}") do |index|
                     picker.select_index(index)
@@ -973,11 +1009,11 @@ class EmbraceApp < CrymbleUI::App
         tn = tree_node("Field list", expanded: open, id: "fieldlist_#{shape.id}") do
             if adapter = shape.fieldlist_adapter
                 vstack(spacing: 5.0) do
-                    hstack(spacing: 5.0) do
+                    control_row do
                         button("Empty", padding: 3.0, id: "fl_empty_#{shape.id}") { shape.fieldlist_empty!; request_rebuild }
                         button("Normalize", padding: 3.0, id: "fl_norm_#{shape.id}") { shape.fieldlist_normalize!; request_rebuild }
                     end
-                    hstack(spacing: 5.0) do
+                    control_row do
                         text("Mirror...")
                         button("horizontal", padding: 3.0, id: "fl_mirh_#{shape.id}") { shape.fieldlist_mirror_horizontal!; request_rebuild }
                         button("vertical", padding: 3.0, id: "fl_mirv_#{shape.id}") { shape.fieldlist_mirror_vertical!; request_rebuild }
@@ -997,54 +1033,50 @@ class EmbraceApp < CrymbleUI::App
         tn.children.first?.try &.hover_text = "Configure roles of selected relevant fields for upcoming perspective"
     end
 
-    # User-visible rendering of a cell value for the Filter UI.
-    # ReferenceCell shows its referenced value; others use their native to_s.
-    private def filter_value_display(value : Cell) : String
-        value.is_a?(ReferenceCell) ? value.value.to_s : value.to_s
-    end
-
     private def build_filter_section(shape : ShapeState, open : Bool = false) : Nil
         tn = tree_node("Filter", expanded: open, id: "filter_#{shape.id}") do
             if shape.matrix_adapter
                 names = shape.column_names
-                existing = shape.filter_state.map(&.column_index).to_set
+                filters = shape.filters # each with its column's position now; a filter whose field left is gone
+                @filter_search.reject! { |(id, column), _| id == shape.id && filters.none? { |cf, _| cf.column_id == column } } # and its search text with it
                 vstack(spacing: 5.0) do
-                    # Header row: per-column "add filter" buttons + clear all
-                    hstack(spacing: 5.0) do
+                    # Header row: clear all (a stable place, right after the label), then a button per column, wrapping
+                    control_row do
                         text("Add filter:")
-                        names.each_with_index do |col_name, i|
-                            next if existing.includes?(i)
-                            next if col_name.empty?
-                            button(col_name, padding: 3.0, id: "filter_add_#{i}_#{shape.id}") do
-                                # Default: all values selected (no rows hidden until user narrows)
-                                all_values = shape.column_distinct_values(i).map(&.[0]).to_set
-                                shape.filter_add(i, all_values)
+                        if !filters.empty?
+                            button("Clear all", padding: 3.0, id: "filter_clear_#{shape.id}") do
+                                shape.filter_clear!
                                 request_rebuild
                             end
                         end
-                        if !shape.filter_state.empty?
-                            button("Clear all", padding: 3.0, id: "filter_clear_#{shape.id}") do
-                                shape.filter_clear!
-                                @filter_search.reject! { |k, _| k[0] == shape.id } # drop this shape's search cells (parity with per-filter remove)
+                        shape.column_ids.each_with_index do |column_id, i|
+                            col_name = names[i]
+                            next if filters.any? { |cf, _| cf.column_id == column_id }
+                            next if col_name.empty?
+                            button(col_name, padding: 3.0, id: "filter_add_#{column_id}_#{shape.id}") do
+                                # Default: all values selected (no rows hidden until user narrows)
+                                all_values = shape.column_distinct_values(i).map(&.[0]).to_set
+                                shape.filter_add(column_id, all_values)
                                 request_rebuild
                             end
                         end
                     end
-                    if shape.filter_state.empty?
+                    if filters.empty?
                         text("(no filters — all rows visible)")
                     else
                         # One section per active filter: column name + remove button, then
                         # per-value checkboxes chunked into rows so long value sets wrap.
-                        shape.filter_state.each do |cf|
-                            col_name = names[cf.column_index]? || "?"
-                            # Sort lexicographically by display text so the picker is predictable
-                            distinct = shape.column_distinct_values(cf.column_index).sort_by { |v, _| filter_value_display(v).downcase }
+                        filters.each do |cf, column|
+                            col_name = names[column]
+                            # Sort lexicographically by label so the picker is predictable
+                            distinct = shape.column_distinct_values(column)
+                                .map { |v, n| {v, n, shape.filter_value_label(column, v)} }.sort_by(&.[2].downcase)
                             total_count = distinct.size
-                            search_key = {shape.id, cf.column_index}
+                            search_key = {shape.id, cf.column_id}
                             search_source = @filter_search[search_key] # persistent per-key Source (block-default creates once)
                             # Narrow visible values by case-insensitive substring match.
                             search_lc = search_source.get.downcase
-                            visible = search_lc.empty? ? distinct : distinct.select { |v, _| filter_value_display(v).downcase.includes?(search_lc) }
+                            visible = search_lc.empty? ? distinct : distinct.select(&.[2].downcase.includes?(search_lc))
                             # Tristate state across visible values.
                             visible_values = visible.map(&.[0]).to_set
                             selected_visible = cf.selected_values & visible_values
@@ -1056,29 +1088,27 @@ class EmbraceApp < CrymbleUI::App
                                 CrymbleUI::CheckState::Indeterminate
                             end
                             tri_label = search_lc.empty? ? "all (#{total_count})" : "all (#{visible.size}/#{total_count})"
-                            captured_col_idx = cf.column_index
+                            captured_column = cf.column_id
                             captured_visible_values = visible_values
-                            captured_search_key = search_key
-                            vstack(spacing: 2.0, id: "filter_row_#{cf.column_index}_#{shape.id}") do
-                                hstack(spacing: 8.0) do
+                            vstack(spacing: 2.0, id: "filter_row_#{cf.column_id}_#{shape.id}") do
+                                control_row(8.0) do
                                     button("remove “#{col_name}” filter",
                                            padding: 3.0,
-                                           id: "filter_remove_#{cf.column_index}_#{shape.id}") do
-                                        shape.filter_remove(captured_col_idx)
-                                        @filter_search.delete(captured_search_key)
+                                           id: "filter_remove_#{cf.column_id}_#{shape.id}") do
+                                        shape.filter_remove(captured_column)
                                         request_rebuild
                                     end
                                     # Two-way bound: the input adopts the per-key Source, so a keystroke writes
                                     # the search value directly (no seed, no manual write-back). on_event only
-                                    # carries the debounce side-effect. Change AND Cancel both mutate the value
-                                    # (Cancel = Escape reverts the shared cell), so both must re-narrow.
+                                    # carries the debounce side-effect. Every value move is a Change - Escape's
+                                    # revert of the shared cell too - so a Change is what re-narrows.
                                     text_input(bind: search_source, width: 160.0, placeholder: "search…",
-                                               id: "filter_search_#{cf.column_index}_#{shape.id}",
+                                               id: "filter_search_#{cf.column_id}_#{shape.id}",
                                                on_event: ->(_v : String, ev : CrymbleUI::TextInputEvent) {
                                                    # Debounce: the chip narrowing is a full-app rebuild (~82ms);
                                                    # it waits for a typing pause. The input echoes chars immediately
                                                    # (its own render). See debounce_filter_search.
-                                                   debounce_filter_search if ev.change? || ev.cancel?
+                                                   debounce_filter_search if ev.change?
                                                    nil
                                                })
                                 end
@@ -1087,8 +1117,8 @@ class EmbraceApp < CrymbleUI::App
                                 # first chip so it wraps naturally with the rest.
                                 flow(hspacing: 8.0, vspacing: 4.0) do
                                     checkbox(tri_label, state: tri_state,
-                                             id: "filter_all_#{cf.column_index}_#{shape.id}") do
-                                        current = shape.filter_state[shape.filter_state.index! { |x| x.column_index == captured_col_idx }].selected_values.dup
+                                             id: "filter_all_#{cf.column_id}_#{shape.id}") do
+                                        current = shape.filter_state.values_of(captured_column)
                                         if tri_state == CrymbleUI::CheckState::Checked
                                             # Deselect all visible (leave hidden-but-selected alone)
                                             captured_visible_values.each { |v| current.delete(v) }
@@ -1096,21 +1126,21 @@ class EmbraceApp < CrymbleUI::App
                                             # Select all visible (add to existing)
                                             captured_visible_values.each { |v| current.add(v) }
                                         end
-                                        shape.filter_set_values(captured_col_idx, current)
+                                        shape.filter_set_values(captured_column, current)
                                         request_rebuild
                                     end
-                                    visible.each do |value, count|
+                                    visible.each do |value, count, shown|
                                         is_checked = cf.selected_values.includes?(value)
-                                        label = "#{filter_value_display(value)} (#{count})"
+                                        label = "#{shown} (#{count})"
                                         checkbox(label, checked: is_checked,
-                                                 id: "filter_value_#{cf.column_index}_#{value.hash}_#{shape.id}") do
-                                            cur = shape.filter_state[shape.filter_state.index! { |x| x.column_index == captured_col_idx }].selected_values.dup
+                                                 id: "filter_value_#{cf.column_id}_#{value.hash}_#{shape.id}") do
+                                            cur = shape.filter_state.values_of(captured_column)
                                             if cur.includes?(value)
                                                 cur.delete(value)
                                             else
                                                 cur.add(value)
                                             end
-                                            shape.filter_set_values(captured_col_idx, cur)
+                                            shape.filter_set_values(captured_column, cur)
                                             request_rebuild
                                         end
                                     end
@@ -1159,14 +1189,17 @@ class EmbraceApp < CrymbleUI::App
     private def build_matrix_body(shape : ShapeState) : Nil
         if shape.matrix_adapter
             vstack(spacing: 5.0) do
-                hstack(spacing: 5.0) do
-                    button("Add field", padding: 3.0, id: "mx_addf_#{shape.id}") { shape.add_field_simple; request_rebuild }
-                    button("...", padding: 3.0, id: "mx_addf_dlg_#{shape.id}") do
-                        dialog = Dialogs::AddField.new("Add new field", shape.persistency, shape.context) do |name, ref_field_lid|
-                            shape.add_field_custom(name, ref_field_lid)
-                            request_rebuild
+                control_row do
+                    # "Add field" and its named variant "..." are one unbreakable item
+                    hstack(spacing: 5.0) do
+                        button("Add field", padding: 3.0, id: "mx_addf_#{shape.id}") { shape.add_field_simple; request_rebuild }
+                        button("...", padding: 3.0, id: "mx_addf_dlg_#{shape.id}") do
+                            dialog = Dialogs::AddField.new("Add new field", shape.persistency, shape.context) do |name, ref_field_lid|
+                                shape.add_field_custom(name, ref_field_lid)
+                                request_rebuild
+                            end
+                            add_dialog(dialog)
                         end
-                        add_dialog(dialog)
                     end
                     button("Add record", padding: 3.0, id: "mx_addr_#{shape.id}") { shape.add_record; request_rebuild }
                 end
@@ -1257,28 +1290,14 @@ class EmbraceApp < CrymbleUI::App
     # === Splash Overlay ===
 
     def overlay_primitives(window_width : Float64, window_height : Float64) : Array(CrymbleUI::DrawPrimitive)?
-        # Diagnostic builds only: the first rendered frame is the earliest point at which the
-        # renderer's scheduler exists, so this is where the probe's timer gets armed. Compiled out
-        # entirely without -Dprobe.
-        {% if flag?(:probe) %} EmbraceProbe.arm_if_needed {% end %}
-        # Lazy-start the splash timer on first render so it survives slow init.
-        splash_start = (@splash_start ||= Time.instant)
-        delta = (Time.instant - splash_start).total_seconds
+        # Lazy-start the splash timer on first render so it survives slow init. Its time is the library's clock
+        # (CrymbleUI::Clock): wall time in the app, the time a spec or the scorecard moves in theirs.
+        splash_start = (@splash_start ||= CrymbleUI::Clock.now)
+        delta = (CrymbleUI::Clock.now - splash_start).total_seconds
         return nil if delta >= SPLASH_STAGES.last
 
         # Start splash animation timer on first call (scheduler not available in initialize)
-        if @splash_timer_id.nil?
-            @splash_timer_id = CrymbleUI::Widget.scheduler.schedule(Time::Span.new(nanoseconds: 33_000_000), repeating: true) do
-                if (Time.instant - splash_start).total_seconds >= SPLASH_STAGES.last
-                    if tid = @splash_timer_id
-                        CrymbleUI::Widget.scheduler.cancel(tid)
-                        @splash_timer_id = nil
-                        # Force one clean redraw without overlay
-                        root.try &.mark_needs_render
-                    end
-                end
-            end
-        end
+        start_splash_timer(splash_start) if @splash_timer_id.nil?
 
         # Find current stage
         stage = SPLASH_STAGES.bsearch_index { |x| x > delta } || SPLASH_STAGES.size
@@ -1301,10 +1320,11 @@ class EmbraceApp < CrymbleUI::App
 
         # Logo image centered on screen
         if alpha1 > 0
-            # Logo is 800x800, display at generous size
+            # Logo is 800x800, display at generous size; centred on whole pixels (crymbleui draws an overlay as handed,
+            # and on the window an edge exactly through a pixel centre lands on a row each driver chooses)
             logo_w, logo_h = 600.0, 600.0
-            logo_x = (window_width - logo_w) / 2.0
-            logo_y = (window_height - logo_h) / 2.0
+            logo_x = CrymbleUI::PixelSnap.snap((window_width - logo_w) / 2.0)
+            logo_y = CrymbleUI::PixelSnap.snap((window_height - logo_h) / 2.0)
             color = CrymbleUI::Color.new(255_u8, 255_u8, 255_u8, alpha1.clamp(0, 255).to_u8)
             prims << CrymbleUI::DrawImage.new(LOGO_IMAGE,
                 CrymbleUI::Rect.new(logo_x, logo_y, logo_w, logo_h), color)
@@ -1318,6 +1338,26 @@ class EmbraceApp < CrymbleUI::App
         end
 
         prims.empty? ? nil : prims
+    end
+
+    # Its own method: the block closes over splash_start (and self), and a method holding a closure makes its context
+    # on every call - overlay_primitives is asked on every frame, the splash's and every one after it
+    private def start_splash_timer(splash_start : Time::Instant) : Nil
+        @splash_timer_id = CrymbleUI::Widget.scheduler.schedule(Time::Span.new(nanoseconds: 33_000_000), repeating: true) do
+            if (CrymbleUI::Clock.now - splash_start).total_seconds >= SPLASH_STAGES.last
+                if tid = @splash_timer_id
+                    CrymbleUI::Widget.scheduler.cancel(tid)
+                    @splash_timer_id = nil
+                    # Force one clean redraw without overlay
+                    root.try &.mark_needs_render
+                end
+            end
+        end
+    end
+
+    # What a defect report says: the build, then crymble-ui's details (the fault and the compiler).
+    private def defect_report(details : String) : String
+        "Embrace #{Constant::Version} (build #{Constant::BuildVersion}, #{Constant::BuildMode}); #{details}"
     end
 
     # === Statusbar ===
@@ -1343,31 +1383,32 @@ class EmbraceApp < CrymbleUI::App
             CrymbleUI::Widget.scheduler.cancel(old_tid)
         end
 
-        show_statusbar_priority # now - not at the timer's first tick, a second later, or at an unrelated rebuild
+        show_statusbar # now - not at the timer's first tick, a second later, or at an unrelated rebuild
 
         # Schedule countdown via global scheduler (wakes SFML event loop)
         @statusbar_timer_id = CrymbleUI::Widget.scheduler.schedule(Time::Span.new(seconds: 1), repeating: true) do
             @statusbar_priority_remaining -= 1
             if @statusbar_priority_remaining <= 0
                 @statusbar_priority_remaining = 0
-                @statusbar_text = ""
+                @statusbar_text = hover_status_text # what is under the mouse now: the message hid it, it may have changed
                 if tid = @statusbar_timer_id
                     CrymbleUI::Widget.scheduler.cancel(tid)
                     @statusbar_timer_id = nil
                 end
             end
-            show_statusbar_priority
+            show_statusbar
         end
     end
 
-    # Update the statusbar widget directly (render-only, no rebuild)
-    private def show_statusbar_priority : Nil
+    # Update the statusbar widget directly, no rebuild - the message while one counts down, else the hover text: a
+    # changed text re-lays the bar out (its measure reads it; an equal text costs nothing), the colour re-renders it.
+    private def show_statusbar : Nil
         return unless sb = find("statusbar").as?(CrymbleUI::StatusBar)
         if @statusbar_priority_remaining > 0
             sb.text = "(#{@statusbar_priority_remaining}) #{@statusbar_priority_text}"
             sb.text_color = @statusbar_color
         else
-            sb.text = ""
+            sb.text = @statusbar_text
             sb.text_color = CrymbleUI::Theme.current.statusbar_text
         end
     end

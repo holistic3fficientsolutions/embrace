@@ -47,6 +47,19 @@ alias RecordLID = Int64
 alias CommitLID = Int64
 alias TableLID = Int64
 
+# A value write as the store's write log keeps it: the version the write moved the store to, its cell and the commit
+# it landed on.
+record WriteEntry, version : Int32, field : FieldLID, record : RecordLID, commit : CommitLID
+
+# How a rebuild read a field: as STRUCTURE (its values decide rows, joins, references) or as a VALUE (only shown).
+enum Role
+    Structure
+    Value
+end
+
+# How many value writes the store's log keeps; past them its floor rises (Memory#value_writes_since).
+class_property log_limit : Int32 = 4096
+
 # GID_Size = 256 # bit # doesn't do compile-time const prop.
 GID_Size = 256 // 8 # works
 
@@ -62,16 +75,32 @@ class Context
     @metadata_commit : CommitLID = MetaFieldLIDs::RootCommit # upper bound for meta reads; must stay >= current_commit
     @[JSON::Field(ignore: true)]
     getter version = 0
+    # Why the store refuses every write in this window - set for a window nothing may write through (a Shape showing
+    # a commit's changes), fixed when the window is made: read_only_clone makes one, and dup keeps it.
+    @[JSON::Field(ignore: true)]
+    getter read_only_reason : String? = nil
     def initialize
     end
-    protected def initialize(other : Context)
+    # The copies of a window: its position, and the reason and version given.
+    protected def initialize(other : Context, @read_only_reason : String? = nil, @version : Int32 = 0)
         @root_commit = other.@root_commit
         @current_commit = other.@current_commit
         @metadata_root_commit = other.@metadata_root_commit
         @metadata_commit = other.@metadata_commit
     end
+    # A window of its own at this position, to write from (version 0).
     def clone : Context
         Context.new(self)
+    end
+    # The same position as a window nothing writes through: the store refuses every write in it, saying `reason`.
+    def read_only_clone(reason : String) : Context
+        Context.new(self, read_only_reason: reason)
+    end
+    # A copy to write from that keeps the version, as `dup` does - but writable, also when this window is not (a
+    # Shape duplicated from a Shape showing changes is an ordinary Shape). `dup` itself copies everything, the
+    # reason included.
+    def writable_dup : Context
+        Context.new(self, version: @version)
     end
     def root_commit : CommitLID
         @root_commit
@@ -165,7 +194,9 @@ module Interface::Persistency::Backend(T)
     @[JSON::Field(ignore: true)]
     @meta_version = 0
     @[JSON::Field(ignore: true)]
-    @version = 0
+    @version : Int32 = 0
+    @[JSON::Field(ignore: true)]
+    @content_version : Int32 = 0
     abstract def get_value(field_lid : FieldLID, record_lid : RecordLID) : T # attention: caller needs to ensure that record_lid is currently existing!
     abstract def set_value(field_lid : FieldLID, record_lid : RecordLID, value : T)
     abstract def close_and_add_commit : CommitLID
@@ -209,6 +240,11 @@ module Interface::Persistency::Backend(T)
     end
     def meta_version : Int32
         @meta_version
+    end
+    # The version whose contents the store holds - what the unsaved-changes test compares. Every move of the version
+    # sets it but a rollback's, which restores it with the contents: a refused act leaves a saved document saved.
+    def content_version : Int32
+        @content_version
     end
     # What a cache keys on when it reads through `context`: any write, or only metadata - plus that context's moves.
     def version_in(context : Context) : Int32
@@ -283,12 +319,93 @@ class Persistency::Backend::Memory(T)
         # don't forget about those...
         @meta_version = other.@meta_version
         @version = other.@version
+        @content_version = other.@content_version
+        @floor = @version # a log of its own: nothing logged yet
+    end
+
+    # THE WRITE LOG: each value write (field > 0) since the floor, oldest first - what a table that read the store at
+    # an earlier version patches instead of re-deriving. Every other move of the version (a metadata write, a commit
+    # opened, writes floated, a rollback, a load) raises the floor past every entry, and so does the bound
+    # (log_limit) - so the entries' versions are the floor's successors, one by one: entry i moved the store to
+    # floor + 1 + i. Not saved: a clone starts its own log, a loaded store an empty one.
+    @[JSON::Field(ignore: true)]
+    @log = Array(WriteEntry).new
+    @[JSON::Field(ignore: true)]
+    @floor : Int32 = 0
+    # The open read captures, innermost last (#capture_reads)
+    @[JSON::Field(ignore: true)]
+    @captures = Array(Hash(FieldLID, Role)).new
+    # The open transaction's context, and whether one inside it was refused (#transaction)
+    @[JSON::Field(ignore: true)]
+    @transaction_context : Context? = nil
+    @[JSON::Field(ignore: true)]
+    @transaction_refused = false
+
+    # Every move of the store's version, the one place: `write`, a value write's cell and commit, is logged; a move
+    # without one raises the floor. `holding`: the version whose contents the store then holds (content_version).
+    private def advance(write : {FieldLID, RecordLID, CommitLID}? = nil, to : Int32 = @version + 1, holding : Int32 = to) : Nil
+        @version = to
+        @content_version = holding
+        if write
+            @log << WriteEntry.new(to, *write)
+            while @log.size > ::Persistency.log_limit
+                @floor = @log.shift.version
+            end
+        else
+            @log.clear
+            @floor = to
+        end
+    end
+    # The value writes since version `v`, oldest first - nil when the store cannot say (`v` below the floor). A view
+    # of the log, valid until the next write. O(1): the entry after `v` is the log's (v - floor)th.
+    def value_writes_since(v : Int32) : Slice(WriteEntry)?
+        assert(v <= @version)
+        return nil if v < @floor
+        Slice.new(@log.to_unsafe + (v - @floor), @version - v, read_only: true)
+    end
+    # The user fields read inside the block, each with the role it was read in: STRUCTURE (a cell read, a column a
+    # join or a reference rests on) or VALUE (a column a query only lays out); one read in both roles is structure. A
+    # capture opened inside another adds its reads to it. A write never runs inside one (#transaction asserts it).
+    def capture_reads(& : -> _) : Hash(FieldLID, Role)
+        scope = Hash(FieldLID, Role).new
+        @captures << scope
+        begin
+            yield
+        ensure
+            @captures.pop
+            scope.each { |field, role| note_read(field, role) } # into the enclosing capture, if one is open
+        end
+        scope
+    end
+    protected def note_read(field_lid : FieldLID, role : Role) : Nil
+        return unless (scope = @captures.last?) && field_lid > 0
+        scope[field_lid] = role.structure? || scope[field_lid]?.try(&.structure?) ? Role::Structure : Role::Value
     end
     def get_value(field_lid : FieldLID, record_lid : RecordLID) : T # is only correct if the record_lid is really defined!
-        commit2rank = path_for_field(field_lid).map_with_index {|c,i| {c,i}}.to_h # rank: the higher, the newer
-        commit2value = @field2record2commit2value[field_lid][record_lid]
-        commit = (commit2rank.keys & commit2value.keys).max_by? {|el| commit2rank[el]}
-        commit ? commit2value[commit] : nil # sparse storage, default is nil
+        note_read(field_lid, Role::Structure)
+        stored_value(field_lid, record_lid)
+    end
+    # A cell's value on the read path, by THE read rule - O(the commits + its writes), never O(records), past every
+    # cache, and noting no read: what a table's patch reads (outside any rebuild) for a logged write.
+    def stored_value(field_lid : FieldLID, record_lid : RecordLID) : T # is only correct if the record_lid is really defined!
+        newest_on_path(@field2record2commit2value[field_lid][record_lid], commit_ranks(field_lid))
+    end
+    # The read path of a field's writes as ranks: commit => position, the higher the newer.
+    private def commit_ranks(field_lid : FieldLID) : Hash(CommitLID, Int32)
+        path_for_field(field_lid).map_with_index {|c,i| {c,i}}.to_h
+    end
+    # THE read rule, one place for every read (a value, a column, a record chain): of a cell's writes, the value of
+    # the one whose commit ranks highest on the read path (`commit2rank`); nil when none lies on it (sparse storage,
+    # the default is nil). One pass over the writes, nothing allocated.
+    private def newest_on_path(commit2value : Hash(CommitLID, T), commit2rank : Hash(CommitLID, Int32)) : T
+        newest = nil
+        newest_rank = -1
+        commit2value.each_key do |commit|
+            if (rank = commit2rank[commit]?) && rank > newest_rank
+                newest, newest_rank = commit, rank
+            end
+        end
+        newest ? commit2value[newest] : nil
     end
     # The DISPLAY form of a field's or table's name: the stored name, or Constant::Unnamed when
     # blank/undefined. Storage keeps the TRUTH (a never-named or renamed-to-empty entity stores a
@@ -315,6 +432,7 @@ class Persistency::Backend::Memory(T)
         name.gsub('\n', ' ').gsub('\r', ' ')
     end
     def set_value(field_lid : FieldLID, record_lid : RecordLID, value : T)
+        refuse_read_only
         # we must not do a check if the set is invariant at this low level, because it will disrupt the higher level cache (i.e. #set will internally trigger #get with old data)
         # TODO(meta-writes): today meta-field writes (field_lid < 0) land on context.current_commit
         # like everything else. With the planned permissions-system use of metadata_commit
@@ -326,35 +444,61 @@ class Persistency::Backend::Memory(T)
             close_and_add_commit
         end
         @field2record2commit2value[field_lid][record_lid][context.current_commit] = value
-        @version += 1
+        advance(field_lid > 0 ? {field_lid, record_lid, context.current_commit} : nil)
         @meta_version += 1 if field_lid < 0
     end
     def close_and_add_commit : CommitLID
         # first version of a "branch"
         lid = get_new_lid
         @field2record2commit2value[MetaFieldLIDs::RootCommit][lid][MetaFieldLIDs::RootCommit] = context.current_commit
-        @version += 1
+        advance
         @meta_version += 1 # the commit graph is metadata (field 0, which set_value's `< 0` would not count)
         context.metadata_commit = context.current_commit = lid
     end
     # All or nothing: on a raise the data, and the commit position of the context the operation ran in, are as
     # they were - by restoring a clone (subclass cache ivars come back re-DEFAULTED, empty, and rebuild lazily).
     # The version counters do NOT go back: they move past every value reached inside, so a cache that refreshed
-    # in the failed operation never meets the same number again for different contents. (A refused operation
-    # therefore counts as a change for the unsaved-changes guard - accepted.)
+    # in the failed operation never meets the same number again for different contents; content_version comes back
+    # with the contents, so a refused operation is no change for the unsaved-changes test. (A read-only window's
+    # refusal comes before the clone: nothing moves.) The rollback is no value write: the restored log's floor
+    # rises past it. Never inside a read capture (a rebuild writes nothing), so the capture stack `replace`
+    # restores is the empty one it found.
+    # A transaction inside another is part of it - one clone, the outer one's: it runs in the outer one's context
+    # (whose position the outer rollback restores), and its refusal ends the outer one too (a caller that rescued it
+    # and went on would keep its writes: asserted).
+    # Instrumentation: the clones transactions took - O(store) each, what all or nothing costs (a spec's probe)
+    class_property snapshots : Int64 = 0_i64
     def transaction(&) : Nil
+        refuse_read_only
+        if outer = @transaction_context
+            assert(context.same?(outer))
+            begin
+                yield
+            rescue ex
+                @transaction_refused = true
+                raise(ex)
+            end
+            return
+        end
+        assert(@captures.empty?)
+        Memory.snapshots += 1
         safe_state = clone
-        ctx = context
+        ctx = @transaction_context = context
         position = ctx.clone
         begin
             yield
+            assert(!@transaction_refused)
         rescue ex
             version, meta_version = @version, @meta_version # the high-water marks: inside, they only rise
             self.replace(safe_state)
-            @version, @meta_version = version + 1, meta_version + 1
+            @meta_version = meta_version + 1
+            advance(to: version + 1, holding: @content_version) # the contents restored are the clone's
             assert(context.same?(ctx)) # the operation left the stack as it found it
             ctx.restore_position(position)
             raise(ex)
+        ensure
+            @transaction_context = nil
+            @transaction_refused = false
         end
     end
     def get_special(key : String) : String?
@@ -363,7 +507,13 @@ class Persistency::Backend::Memory(T)
     def set_special(key : String, value : String) : Nil
         @special[key] = value
     end
+    # Every write in a read-only window is refused, here - at the top of the store's write entries (set_value,
+    # get_new_lid, transaction), before anything on the write side changes: data, counters, commit states, LIDs.
+    private def refuse_read_only : Nil
+        context.read_only_reason.try { |reason| raise ConditionsNotMet.new(reason) }
+    end
     protected def get_new_lid : Int64
+        refuse_read_only
         gid = Array(UInt8).new(GID_Size, 0)
         lid = @lid2gid.size.to_i64
         if lid != 0 # special case for lid=0 (root commit)
@@ -381,13 +531,11 @@ class Persistency::Backend::Memory(T)
         Memory.bulk_reads += 1
         res = Array(RecordLID).new
         # Predecessors is a meta field (field_lid < 0) — use the meta path.
-        commit2rank = path_for_field(MetaFieldLIDs::Predecessors).map_with_index {|c,i| {c,i}}.to_h # rank: the higher, the newer
+        commit2rank = commit_ranks(MetaFieldLIDs::Predecessors)
         current_lid = start_lid
         while current_lid.is_a?(RecordLID)
             res << current_lid
-            commit2value = @field2record2commit2value[MetaFieldLIDs::Predecessors][current_lid]
-            commit = commit2value.keys.max_by? {|el| commit2rank[el]? || -1i64}
-            current_lid = (!commit.nil? && commit2rank[commit]?) ? commit2value[commit]? : nil
+            current_lid = newest_on_path(@field2record2commit2value[MetaFieldLIDs::Predecessors][current_lid], commit2rank)
         end
         res.reverse
     end
@@ -396,12 +544,11 @@ class Persistency::Backend::Memory(T)
         if field_lid == MetaFieldLIDs::RootCommit
             @field2record2commit2value[field_lid].map {|record_lid, commit2value| {record_lid, commit2value.first_value} }.to_h
         else
-            commit2rank = path_for_field(field_lid).map_with_index {|c,i| {c,i}}.to_h # rank: the higher, the newer
+            commit2rank = commit_ranks(field_lid)
             record2commit2value = @field2record2commit2value[field_lid]
-            record2commit2value.map do |record, commit2value|
-                commit = commit2value.keys.max_by? {|el| commit2rank[el]? || -1i64}
-                {record, (!commit.nil? && commit2rank[commit]?) ? commit2value[commit]? : nil}
-            end.to_h
+            record2commit2value.each_with_object(Hash(RecordLID,T).new(initial_capacity: record2commit2value.size)) do |(record, commit2value), values|
+                values[record] = newest_on_path(commit2value, commit2rank)
+            end
         end
     end
     # Per-table summary of writes landed on the currently-open commit
@@ -420,7 +567,26 @@ class Persistency::Backend::Memory(T)
     # are chain-tail pointers that overwrite on each add_record/add_field, so
     # only the latest write is visible at the target commit regardless of how
     # many records/fields were added in that commit.
+    #
+    # The scan reads every stored value, and every Shape's history section asks
+    # on every rebuild: memoized by what it reads - the store (its version) and
+    # the context's commit window (the target, and BelongsTo / Names read
+    # through it) - so Shapes on one commit share one scan; evicted per version
+    # as cells_written_at's, but each caller gets its own copy. A load moves the
+    # version past the replaced store's (#load), and `replace` brings the loaded
+    # store's own, empty cache along.
+    @[JSON::Field(ignore: true)]
+    @changes_cache = Hash({Int32, CommitLID, CommitLID, CommitLID, CommitLID}, Hash(TableLID, TableChanges)).new
     def changes_in_open_commit : Hash(TableLID, TableChanges)
+        ctx = context
+        key = {@version, ctx.root_commit, ctx.current_commit, ctx.metadata_root_commit, ctx.metadata_commit}
+        if cached = @changes_cache[key]?
+            return cached.dup
+        end
+        @changes_cache.reject! { |k, _| k[0] != @version } # the entries of another version can never answer again
+        (@changes_cache[key] = scan_changes_in_open_commit).dup
+    end
+    private def scan_changes_in_open_commit : Hash(TableLID, TableChanges)
         target = context.current_commit
         result = Hash(TableLID, TableChanges).new
         return result if target == MetaFieldLIDs::RootCommit
@@ -447,13 +613,8 @@ class Persistency::Backend::Memory(T)
             r2c2v.each do |record_lid, c2v|
                 next unless c2v.has_key?(target)
                 next if moved.has_key?(record_lid) # move re-keys are the move, not edits
-                belongs = get_value(MetaFieldLIDs::BelongsTo, field_lid)
-                next unless belongs.is_a?(Int64)
-                table_lid = belongs.as(TableLID)
-                next if table_lid < 0
-                tc = result[table_lid]? || TableChanges.new
-                tc.cells_changed += 1
-                result[table_lid] = tc
+                next unless table_lid = owning_table(field_lid)
+                tally(result, table_lid) { |tc| tc.cells_changed += 1; tc }
             end
         end
         # Pass 2: record/field additions via Predecessors entries at target.
@@ -477,14 +638,8 @@ class Persistency::Backend::Memory(T)
                 next if pre_existed
                 table_lid = target_belongs.as(TableLID)
                 next if table_lid < 0
-                name = get_value(MetaFieldLIDs::Names, new_lid.as(FieldLID))
-                tc = result[table_lid]? || TableChanges.new
-                if name.nil?
-                    tc.records_added += 1
-                else
-                    tc.fields_added += 1
-                end
-                result[table_lid] = tc
+                is_record = get_value(MetaFieldLIDs::Names, new_lid.as(FieldLID)).nil?
+                tally(result, table_lid) { |tc| is_record ? (tc.records_added += 1) : (tc.fields_added += 1); tc }
             end
         end
         # Pass 3: record/field removals via BelongsTo[lid] = nil at target.
@@ -510,26 +665,25 @@ class Persistency::Backend::Memory(T)
             next if prior_table_lid < 0
             names_c2v = @field2record2commit2value[MetaFieldLIDs::Names][lid]?
             has_name = !!(names_c2v && names_c2v.values.any? { |v| !v.nil? })
-            tc = result[prior_table_lid]? || TableChanges.new
-            if has_name
-                tc.fields_removed += 1
-            else
-                tc.records_removed += 1
-            end
-            result[prior_table_lid] = tc
+            tally(result, prior_table_lid) { |tc| has_name ? (tc.fields_removed += 1) : (tc.records_removed += 1); tc }
         end
         # Moves pass: render each detected move as a removal from the old table
         # plus an addition to the new — faithful per-table, and never invisible.
-        moved.each_value do |from_to|
-            from, to = from_to
-            tc_from = result[from]? || TableChanges.new
-            tc_from.records_removed += 1
-            result[from] = tc_from
-            tc_to = result[to]? || TableChanges.new
-            tc_to.records_added += 1
-            result[to] = tc_to
+        moved.each_value do |(from, to)|
+            tally(result, from) { |tc| tc.records_removed += 1; tc }
+            tally(result, to) { |tc| tc.records_added += 1; tc }
         end
         result
+    end
+    # One more change for `table_lid` in a summary: the block counts it on the table's TableChanges - a value,
+    # so the block returns it and it is written back.
+    private def tally(result : Hash(TableLID, TableChanges), table_lid : TableLID, & : TableChanges -> TableChanges) : Nil
+        result[table_lid] = yield(result[table_lid]? || TableChanges.new)
+    end
+    # The user table a field, record or table lid belongs to (BelongsTo); nil for none, a removed lid, or a meta table.
+    private def owning_table(lid : Int64) : TableLID?
+        belongs = get_value(MetaFieldLIDs::BelongsTo, lid)
+        belongs.as(TableLID) if belongs.is_a?(Int64) && belongs >= 0
     end
 
     # All (user-field, record) pairs whose cells were written at `commit`.
@@ -567,18 +721,14 @@ class Persistency::Backend::Memory(T)
         seen = Set(RecordLID).new
         # Pass 1: from cell-level writes
         cells_written_at(commit).each do |f, r|
-            belongs = get_value(MetaFieldLIDs::BelongsTo, f)
-            next unless belongs.is_a?(Int64)
-            seen.add(r) if belongs.as(TableLID) == table_lid
+            seen.add(r) if owning_table(f) == table_lid
         end
         # Pass 2: newly-created records (Predecessors[new_record_lid] at commit,
         # BelongsTo[new_record_lid] == table_lid, no Names → a record, not a field)
         if predecessors = @field2record2commit2value[MetaFieldLIDs::Predecessors]?
             predecessors.each do |new_lid, c2v|
                 next unless c2v.has_key?(commit)
-                belongs = get_value(MetaFieldLIDs::BelongsTo, new_lid.as(FieldLID))
-                next unless belongs.is_a?(Int64)
-                next unless belongs.as(TableLID) == table_lid
+                next unless owning_table(new_lid) == table_lid
                 next unless get_value(MetaFieldLIDs::Names, new_lid.as(FieldLID)).nil?
                 seen.add(new_lid.as(RecordLID))
             end
@@ -609,7 +759,7 @@ class Persistency::Backend::Memory(T)
                     c2v[to] = value
                 end
             end
-            @version += 1
+            advance
             @meta_version += 1
         end
     end
@@ -627,20 +777,12 @@ class Persistency::Backend::Memory(T)
             rid = record_lid.as(TableLID)
             rid < 0 ? nil : rid
         when MetaFieldLIDs::Predecessors, MetaFieldLIDs::BelongsTo, MetaFieldLIDs::Names
-            # record_lid is a RecordLID or FieldLID whose BelongsTo gives its table
-            belongs = get_value(MetaFieldLIDs::BelongsTo, record_lid.as(FieldLID))
-            return nil unless belongs.is_a?(Int64)
-            tlid = belongs.as(TableLID)
-            tlid < 0 ? nil : tlid
+            owning_table(record_lid) # record_lid is a RecordLID or FieldLID whose BelongsTo gives its table
         when MetaFieldLIDs::RootCommit, MetaFieldLIDs::RefersTo
             nil  # commit graph + reference links aren't per-table
         else
             return nil if field_lid < 0  # any other meta — skip
-            # Net-field write: owning table via BelongsTo on the field
-            belongs = get_value(MetaFieldLIDs::BelongsTo, field_lid)
-            return nil unless belongs.is_a?(Int64)
-            tlid = belongs.as(TableLID)
-            tlid < 0 ? nil : tlid
+            owning_table(field_lid) # a net-field write: the field's table
         end
     end
     private def is_commit_closed? : Bool
@@ -661,12 +803,11 @@ class Persistency::Backend::Memory(T)
         if field_lid < 0
             commit_path_for(context.metadata_root_commit, context.metadata_commit)
         else
-            commit_path_for(context.root_commit, context.current_commit)
+            net_path
         end
     end
-    private def get_commit_path : Array(CommitLID)
-        # Net path (backward-compat convenience for call sites that haven't been
-        # migrated). New code should prefer path_for_field.
+    # The commits a value read sees in the current context, oldest first: THE read rule's path for a user field
+    def net_path : Array(CommitLID)
         commit_path_for(context.root_commit, context.current_commit)
     end
     # Walk from `current` backwards until we either hit `root` (inclusive) or
@@ -713,21 +854,25 @@ module Persistency::Generic::Basics(T)
         super
     end
     def get_field(field_lid : FieldLID, sparse = true) : Hash(RecordLID,T) # retrieves all (sparse or dense) values of field (vs. #get_ancestors)
-        if field_lid > 0 # non-meta fields need to have record_lid defined
-            if table_lid = get_table_lid(field_lid)
-                record_lids = get_record_lids(table_lid)
-            else
-                record_lids = Array(RecordLID).new # field already removed -> empty result
-            end
-        else
-            record_lids = nil
-        end
+        get_field(field_lid, sparse) { |table_lid| get_record_lids(table_lid) }
+    end
+    # The same, the records of the field's table yielded by the caller - one that read them already (a query reads
+    # each table's record chain once, for its join and for every field of it)
+    # `role`: what the read rests on, for the read capture (Memory#capture_reads)
+    protected def get_field(field_lid : FieldLID, sparse : Bool, role : Role = Role::Structure, & : TableLID -> Array(RecordLID)) : Hash(RecordLID,T)
+        note_read(field_lid, role)
         record2values = get_field_internal(field_lid)
-        if record_lids.nil?
-            record2values.reject {|k,v| sparse && v.nil?}
-        else
-            record_lids.map {|record_lid| {record_lid, record2values[record_lid]?}}.to_h .reject {|k,v| sparse && v.nil?}
+        if field_lid <= 0 # a meta field: every record
+            return sparse ? record2values.reject! {|_,v| v.nil?} : record2values
         end
+        values = Hash(RecordLID,T).new # non-meta fields need to have record_lid defined
+        if table_lid = get_table_lid(field_lid) # none: the field already removed -> empty result
+            (yield table_lid).each do |record_lid|
+                value = record2values[record_lid]?
+                values[record_lid] = value unless sparse && value.nil?
+            end
+        end
+        values
     end
     def add_table(name : String) : TableLID
         table_lid = add_record(MetaFieldLIDs::TableLastTable) # extend table sequence
@@ -756,6 +901,99 @@ module Persistency::Generic::Basics(T)
             set_value(MetaFieldLIDs::RefersTo, field_lid, refers_to_field_lid)
         end
         field_lid
+    end
+
+    # :field, :table, or nil — what does this column reference, if anything?
+    # Single source of truth for downstream code that needs to branch on
+    # reference target kind (display, join, edit-resolution, diff events).
+    # On main `add_field` takes a FieldLID target only, so a reference
+    # answers :field; :table is `lid_kind`'s other answer (a TableLID).
+    def refers_to_kind(field_lid : FieldLID) : Symbol?
+        v = get_value(MetaFieldLIDs::RefersTo, field_lid)
+        v.is_a?(Int64) ? lid_kind(v) : nil
+    end
+
+    # Kind-agnostic predicate: is this column a reference of any kind?
+    def has_outward_reference?(field_lid : FieldLID) : Bool
+        !get_value(MetaFieldLIDs::RefersTo, field_lid).nil?
+    end
+
+    # User tables (= records of the TableLastTable chain) that link
+    # `a` and `b` via reference columns. Foundation for bulk linking:
+    #   - exactly one result → use it as the link table.
+    #   - zero results       → none to link through yet.
+    #   - many results       → the caller has to pick one.
+    #
+    # Definition of a link table for `(a, b)`:
+    #   - it is itself a user table (meta tables never appear in
+    #     TableLastTable, so iterating that chain excludes them by
+    #     construction).
+    #   - it is neither `a` nor `b` (the endpoints themselves don't count
+    #     as their own link table even if they reference the other side).
+    #   - it carries:
+    #       · if a ≠ b: at least one ref column resolving to `a` AND at
+    #         least one ref column resolving to `b` (per
+    #         `compatible_ref_target?`). Because a single column has one
+    #         RefersTo target, the two ends are necessarily distinct
+    #         columns — no extra "distinctness" check needed.
+    #       · if a == b: at least TWO distinct ref columns resolving to
+    #         `a` (friendship-style self-links: two endpoints on the same
+    #         table need two columns).
+    #   - extra columns (values, refs to unrelated tables) don't disqualify;
+    #     real schemas often add `weight` / `role` / timestamps to link
+    #     tables and they should still be recognized.
+    #
+    # Order-independent: `find_link_tables(a, b) == find_link_tables(b, a)`.
+    # Perf: iterates user tables once; per table reads only field metadata
+    # (`get_field_lids` + ≤2 RefersTo/BelongsTo lookups per field via
+    # `compatible_ref_target?`). No record-level scan.
+    def find_link_tables(a : TableLID, b : TableLID) : Array(TableLID)
+        results = [] of TableLID
+        get_record_lids(MetaFieldLIDs::TableLastTable).each do |rec|
+            link_table = rec.as(TableLID)
+            next if link_table == a || link_table == b
+            fields = get_field_lids(link_table)
+            if a == b
+                count = 0
+                fields.each { |f| count += 1 if compatible_ref_target?(f, a) }
+                results << link_table if count >= 2
+            else
+                # `compatible_ref_target?(f, a)` and `(f, b)` are mutually
+                # exclusive for any single field when a ≠ b (a column has
+                # one RefersTo target). So `any?` on each side is enough;
+                # the matched fields are automatically distinct.
+                has_a = fields.any? { |f| compatible_ref_target?(f, a) }
+                next unless has_a
+                has_b = fields.any? { |f| compatible_ref_target?(f, b) }
+                results << link_table if has_b
+            end
+        end
+        results
+    end
+
+    # True iff `field_lid` is a reference column whose target table is
+    # `record_table`: RefersTo[F] is a FieldLID whose BelongsTo equals
+    # `record_table` (the :table arm, RefersTo[F] IS `record_table`, is
+    # the other answer of `lid_kind`; on main no RefersTo holds a TableLID).
+    # Returns false for value fields (RefersTo[F] = nil) and for ref
+    # columns pointing at a different table.
+    def compatible_ref_target?(field_lid : FieldLID, record_table : TableLID) : Bool
+        v = get_value(MetaFieldLIDs::RefersTo, field_lid)
+        return false unless v.is_a?(Int64)
+        case lid_kind(v)
+        when :table then v.as(TableLID) == record_table
+        when :field then get_value(MetaFieldLIDs::BelongsTo, v.as(FieldLID)) == record_table
+        else             false
+        end
+    end
+
+    # Classify a raw LID as :field or :table. Both kinds have `BelongsTo`
+    # set — TableLIDs to the sentinel meta-table `TableLastTable` (because
+    # tables are records in that sequence, see `add_table`), FieldLIDs to
+    # their user-table parent. The TableLastTable sentinel is what makes
+    # them distinguishable in the same Int64 slot.
+    private def lid_kind(lid : Int64) : Symbol
+        get_value(MetaFieldLIDs::BelongsTo, lid) == MetaFieldLIDs::TableLastTable ? :table : :field
     end
     def move_field(table_lid : TableLID, from_lid : FieldLID, to_lid : FieldLID) # "replace rank" semantics
         last_field_lid = get_value(MetaFieldLIDs::TableLastField, table_lid).as(FieldLID)
@@ -787,12 +1025,7 @@ module Persistency::Generic::Basics(T)
         set_value(MetaFieldLIDs::BelongsTo, record_lid, nil)
     end
     def get_field_lids(table_lid : TableLID) : Array(FieldLID)
-        last_field_lid = get_value(MetaFieldLIDs::TableLastField, table_lid)
-        if last_field_lid.nil?
-            [] of FieldLID
-        else
-            get_ancestors(last_field_lid.as(FieldLID))
-        end
+        get_value(MetaFieldLIDs::TableLastField, table_lid).try { |last| get_ancestors(last.as(FieldLID)) } || [] of FieldLID
     end
     def get_table_lid(field_lid : FieldLID) : TableLID?
         get_value(MetaFieldLIDs::BelongsTo, field_lid).as(TableLID?)
@@ -803,6 +1036,43 @@ module Persistency::Generic::Basics(T)
     def get_inward_references(field_lid : FieldLID) : Array(FieldLID)
         field = get_field(MetaFieldLIDs::RefersTo)
         field.select {|k,v| v==field_lid}.map {|k,v| k.as(FieldLID)}
+    end
+    # Create one record in `link_table` for each (a_record, b_record) pair
+    # where no such pair exists yet. `a_record` is the fixed source side
+    # (the row in A the user is linking from); `b_records` is the list of
+    # B-side targets (e.g. the visible rows of B's shape, after its filter).
+    # The two `ref_*_field` args are the columns of the link table that
+    # reference A and B respectively; storage is always the opposing
+    # table's RecordLID.
+    #
+    # Idempotent: pairs already present in the link table are silently
+    # skipped. Returns the list of NEWLY-created link RecordLIDs (empty
+    # array if all pairs were duplicates).
+    def bulk_link_records!(link_table : TableLID, ref_a_field : FieldLID, a_record : RecordLID,
+                           ref_b_field : FieldLID, b_records : Array(RecordLID)) : Array(RecordLID)
+        # Defensive: both endpoint fields must be reference columns.
+        # A `v.is_a?(Int64)` value-check would silently accept
+        # any Int64-valued column (numeric, etc.) as if it were a ref,
+        # which would corrupt dedup with non-record IDs.
+        unless refers_to_kind(ref_a_field) && refers_to_kind(ref_b_field)
+            raise ConditionsNotMet.new("bulk_link_records!: ref_a_field and ref_b_field must be reference columns")
+        end
+        existing = Set(RecordLID).new
+        get_record_lids(link_table).each do |lid|
+            next unless get_value(ref_a_field, lid) == a_record
+            v = get_value(ref_b_field, lid)
+            existing << v.as(RecordLID) unless v.nil?
+        end
+        created = [] of RecordLID
+        b_records.each do |b|
+            next if existing.includes?(b)
+            new_lid = add_record(link_table)
+            set_value(ref_a_field, new_lid, a_record)
+            set_value(ref_b_field, new_lid, b)
+            existing << b
+            created << new_lid
+        end
+        created
     end
     def move_record_by_rank(table_lid : TableLID, from_rank : Int32, to_rank : Int32) : Int32 # new (proper) rank
         records = get_record_lids(table_lid)
@@ -833,6 +1103,16 @@ module Persistency::Generic::Basics(T)
                 hash[key] = Array({Int32, RecordLID?}).new
             end
             @recordlid2rank = Hash(RecordLID,Int32).new
+            @record_lids = Hash(TableLID, Array(RecordLID)).new
+        end
+        # A table's records in rank order: its chain walked once per query, by its join and by its fields' reads
+        private def record_lids(table_lid : TableLID) : Array(RecordLID)
+            @record_lids[table_lid] ||= @backend.get_record_lids(table_lid)
+        end
+        # A field's values (Basics#get_field, sparse), its table's records from the query's own read. `role`: a column
+        # the query joins on is structure, one it only lays out (#run) a value.
+        private def column(field_lid : FieldLID, role : Role = Role::Structure) : Hash(RecordLID,T)
+            @backend.get_field(field_lid, true, role) { |table_lid| record_lids(table_lid) }
         end
         def join(table_lid rhs_table_lid : TableLID, field_lid rhs_field_lid : FieldLID?=nil, columnindex : Int32=-1)
             # #join just adds a new "record_lid" column to LHS (rest needs to be done via #add_field)
@@ -843,13 +1123,13 @@ module Persistency::Generic::Basics(T)
                 record_lids_lhs2rhs = get_field_reversed(rhs_field_lid) # Hash(RecordLID,Set(RecordLID))
             elsif columnindex >= 0 # lhs references rhs, so rhs must be RecordLID
                 lhs_field_lid = @columnindex2tableindex_fieldlid[columnindex][1].as(FieldLID)
-                record_lids_lhs2rhs = @backend.get_field(lhs_field_lid).map {|k,v| {k,Set{v.as(RecordLID|Nil)}}}.to_h
+                record_lids_lhs2rhs = column(lhs_field_lid).map {|k,v| {k,Set{v.as(RecordLID|Nil)}}}.to_h
             else
                 # this is the first "join", nothing to reference
             end
             rhs_table_index = @tableindex2record2rowindices.size
             rhs_column_index = @columnindex2tableindex_fieldlid.size
-            rhs_record_lids = @backend.get_record_lids(rhs_table_lid).map_with_index {|record_lid,rank| {record_lid,rank+1}}.to_h # Hash(RecordLID,Int32)
+            rhs_record_lids = record_lids(rhs_table_lid).map_with_index {|record_lid,rank| {record_lid,rank+1}}.to_h # Hash(RecordLID,Int32)
             @columnindex2tableindex_fieldlid[rhs_column_index] = {rhs_record_lids.size > 0 ? rhs_table_index : -1, SpecialFields::Record} # we use -1 for an empty table
             @recordlid2rank.merge!(rhs_record_lids)
             # part 1: left join the flat table (all in @*, "left") with the new table (rhs_table_lid, "right")
@@ -919,10 +1199,7 @@ module Persistency::Generic::Basics(T)
                                 value = rank ? rank.to_i64 : nil
                             else
                                 field_lid = field_lid.as(FieldLID)
-                                if !fields[field_lid]?
-                                    fields[field_lid] = @backend.get_field(field_lid)
-                                end
-                                value = fields[field_lid][record_lid]?
+                                value = (fields[field_lid] ||= column(field_lid, Role::Value))[record_lid]?
                             end
                             res[row_index][column_index] = value
                         end
@@ -933,7 +1210,7 @@ module Persistency::Generic::Basics(T)
         end
         private def get_field_reversed(field_lid : FieldLID) : Hash(RecordLID,Set(RecordLID))
             res = Hash(RecordLID,Set(RecordLID)).new
-            field = @backend.get_field(field_lid) # Hash(RecordLID,T), in our case T should be RecordLID as well
+            field = column(field_lid) # Hash(RecordLID,T), in our case T should be RecordLID as well
             field.each do |k,v|
                 if v # in case v is nil we just drop it here
                     v = v.as(RecordLID)
@@ -973,12 +1250,7 @@ module Persistency::Generic::Basics(T)
         res
     end
     def get_record_lids(table_lid : TableLID) : Array(RecordLID)
-        last_record_lid = get_value(MetaFieldLIDs::TableLastRecord, table_lid)
-        if last_record_lid.nil?
-            [] of RecordLID
-        else
-            get_ancestors(last_record_lid.as(FieldLID))
-        end
+        get_value(MetaFieldLIDs::TableLastRecord, table_lid).try { |last| get_ancestors(last.as(RecordLID)) } || [] of RecordLID
     end
     private def move_record_or_field(table_lid : TableLID, from_start : RecordLID, from_end : RecordLID?, to_before : RecordLID?, meta : FieldLID)
         # the records/fields (from_start...from_end), i.e. exclusive the end, get moved before "to_before"
@@ -1089,20 +1361,21 @@ class Persistency::Backend::Cacher(T) < Persistency::Backend::Memory(T)
     def get_value(field_lid : FieldLID, record_lid : RecordLID) : T
         key = {field_lid,record_lid,context.root_commit,context.current_commit}
         if @cache.has_key?(key) || @new_lids.includes?({context.root_commit,context.current_commit,record_lid}) || @new_lids.includes?({context.root_commit,context.current_commit,field_lid})
+            note_read(field_lid, Role::Structure) # a hit is a read too (a miss notes in super)
             @cache[key]?
         else
             @cache[key] = super
         end
     end
     def set_value(field_lid : FieldLID, record_lid : RecordLID, value : T)
-        # first, delete old successor
+        # the old successor, named before Memory writes (its write may open a commit) and dropped once it has: a
+        # write Memory refuses leaves the caches as they were
         update_successor = (field_lid == MetaFieldLIDs::Predecessors) #|| (field_lid == MetaFieldLIDs::TableLastTable) || (field_lid == MetaFieldLIDs::TableLastField) || (field_lid == MetaFieldLIDs::TableLastRecord)
-        if update_successor
-            if predlid = get_value(MetaFieldLIDs::Predecessors, record_lid).as(RecordLID?)
-                @successors.delete({context.root_commit,context.current_commit,predlid})
-            end
-        end
+        old_successor = if update_successor && (predlid = get_value(MetaFieldLIDs::Predecessors, record_lid).as(RecordLID?))
+                            {context.root_commit,context.current_commit,predlid}
+                        end
         super # then call Memory...
+        old_successor.try { |key| @successors.delete(key) }
         if update_successor && value.is_a?(RecordLID)
             if predlid = get_value(MetaFieldLIDs::Predecessors, value).as(RecordLID?)
                 @successors[{context.root_commit,context.current_commit,predlid}] = {context.root_commit,context.current_commit,value}
@@ -1112,8 +1385,8 @@ class Persistency::Backend::Cacher(T) < Persistency::Backend::Memory(T)
         @cache[key] = value # ... only second fill cache (since Memory might (but should not anymore!) first call #get internally, which we <- here need to overwrite!)
     end
     def close_and_add_commit : CommitLID
-        @commit_states[context.current_commit] = true
-        super # call this at end, since it has side effect to context
+        closing = context.current_commit
+        super.tap { @commit_states[closing] = true } # after Memory: it moves the context, and it may refuse
     end
     def float_writes(from : CommitLID, to : CommitLID, defer_tables : Set(TableLID)) : Nil
         super
@@ -1286,7 +1559,11 @@ module Persistency::Generic::LoadSave(T)
         begin
             io = IO::Memory.new(data)
             json = Compress::Zlib::Reader.new(io).gets_to_end
+            version, meta_version = @version, @meta_version
             replace(self.class.from_json(json)) # only works like this
+            # The counters only move forward, past every value the replaced store reached; the loaded log is empty
+            @meta_version = meta_version + 1
+            advance(to: version + 1)
         rescue ex
             raise ConditionsNotMet.new("invalid or corrupted file") # user-facing (surfaced via file_error_cause)
         end

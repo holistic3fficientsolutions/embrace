@@ -2,10 +2,11 @@ require "spec"
 require "../../spec/spec_helper"
 require "../../src/gui/embrace"
 require "../../src/gui/cell"
-require "../../src/debug-helper"
+require "../support/table_helpers"
 require "../../src/constants"
 require "crymble-ui/testing/test_renderer"
 require "./support/fixtures"
+require "./support/embrace_ui"
 
 include Persistency
 
@@ -122,7 +123,7 @@ describe "auto-size perspective cells" do
         live = adapter.virtual_matrix.not_nil!
         sv = live.content_scroll_view.not_nil!
         (sv.content_size.height - sv.viewport_size.height).should be > 100.0 # instrument: room to scroll
-        sv.set_scroll_offset_for_test(CrymbleUI::Vec2.new(0.0, 200.0))
+        sv.scroll_offset = CrymbleUI::Vec2.new(0.0, 200.0)
         renderer.render_frame(app)
         adapter.virtual_matrix.not_nil!.scroll_offset.y.should be_close(200.0, 1.0)
 
@@ -314,7 +315,7 @@ describe "auto-size perspective cells" do
         wide = adapter.virtual_matrix.not_nil!.active_cells[rc].bounds.width
         wide.should be > narrow # control: the second commit really did widen the column
 
-        app.find("hist_back_#{shape.id}").not_nil!.as(CrymbleUI::Button).trigger_click
+        EmbraceUI.new(app, renderer: renderer).click("hist_back_#{shape.id}") # as a user does: the section opened first
         renderer.settle_rendering(app)
 
         # Back on the first edit: the cell holds the middling value again, so the column must be

@@ -328,7 +328,7 @@ module Invariants
     ]
     fl_rows = fl.size[0]
     fl_rows.times do |row_i|
-      fl[[row_i, Table::Lazy::Fieldlist::ColumnIndices::Class.value]] = roles.sample(w.rng).to_i64
+      fl[[row_i, Table::Lazy::Pivot::FieldlistColumns::Class.value]] = roles.sample(w.rng).to_i64
     end
 
     pivot = Table::Lazy::Pivot::Hierarchic(Cell, BaseCell, FieldlistCell).new(vt, fl)
@@ -375,6 +375,11 @@ end
 
 # --- Test Loop ---
 
+# The master seed of a property run unless PROP_SEED / PIVOT_SEED name another: fixed, so every run checks the same
+# cases and a red run is red again (a seed from the clock picked new cases each second - a failure the next run would
+# not show). Other cases are picked by hand, with the variable.
+private FIXED_SEED = "1"
+
 describe "Property-based testing" do
   it "move_records round-trip preserves table-structure + VT invariants" do
     # Deterministic (not a random Gen op: the seeded world's three tables are structurally
@@ -410,7 +415,7 @@ describe "Property-based testing" do
     p.get_record_lids(src).should eq(rs)                     # original order restored
   end
   it "random operations preserve invariants across data + configurator mutations" do
-    master_seed = ENV.fetch("PROP_SEED", Time.utc.to_unix.to_s).to_u64
+    master_seed = ENV.fetch("PROP_SEED", FIXED_SEED).to_u64
     num_runs = ENV.fetch("PROP_RUNS", "20").to_i
     ops_per_run = ENV.fetch("PROP_OPS", "20").to_i
     # Seed intentionally NOT announced up front: the failure path below already prints
@@ -440,12 +445,10 @@ describe "Property-based testing" do
   # Tries many configurations to find and classify all failure modes.
 
   it "write-through-pivot with chained tables preserves consistency" do
-    master_seed = ENV.fetch("PIVOT_SEED", Time.utc.to_unix.to_s).to_u64
+    master_seed = ENV.fetch("PIVOT_SEED", FIXED_SEED).to_u64
     num_runs = ENV.fetch("PIVOT_RUNS", "10").to_i
     ops_per_run = ENV.fetch("PIVOT_OPS", "15").to_i
-    # Seed intentionally NOT announced up front: the failure path below already prints
-    # "Reproduce: PROP_SEED=..." with the exact run seed, so the banner was noise on every
-    # green run and told you nothing you would need unless something failed.
+    # Seed intentionally NOT announced up front: the master seed is fixed (FIXED_SEED) unless PIVOT_SEED names one.
 
     # Collect all failures instead of aborting on first
     failures = Array({UInt64, String, String}).new # {run_seed, error_class, summary}

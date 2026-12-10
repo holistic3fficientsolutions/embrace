@@ -11,7 +11,36 @@ include Persistency
 # Note: Do NOT include Table::VirtualTable at top level — it shadows
 # the VirtualTable(T,U) class and breaks property_spec when compiled together.
 
+# A spec's probe of the (protected) multiassign trio
+class Table::Lazy::Fieldlist(T,U)
+    def spec_begin; multiassign_begin; end
+    def spec_end; multiassign_end; end
+    def spec_multiassign? : Bool; is_multiassign?; end
+    def spec_memory_multiassign? : Bool; table_memory.is_multiassign?; end
+end
+
 describe Table::Lazy::Fieldlist(FieldlistCell,Cell) do
+    it "answers its user table's multiassign: opened and closed at its own memory, read through it" do
+        persistency = Persistency::Default.new
+        hash = Hash(String, FieldLID|TableLID|RecordLID).new
+        help = TableReader(Persistency::Default,Persistency::Cell).new(persistency, hash)
+        help << <<-EOT
+            allocation
+            who       | project
+            Alan      | lawsuiting
+        EOT
+        configurator = Table::VirtualTable::Configurator(Cell,BaseCell).new(persistency, hash["allocation"])
+        configurator.toggle_select(configurator.tree)
+        fieldlist = Table::Lazy::Fieldlist(FieldlistCell,Cell).new(configurator.run)
+        fieldlist.spec_multiassign?.should be_false
+        fieldlist.spec_begin
+        fieldlist.spec_multiassign?.should be_true
+        fieldlist.spec_memory_multiassign?.should be_true
+        fieldlist.spec_end
+        fieldlist.spec_multiassign?.should be_false
+        fieldlist.spec_memory_multiassign?.should be_false
+    end
+
     it "cloning fieldlist works, part one" do
         persistency = Persistency::Default.new
         hash = Hash(String, FieldLID|TableLID|RecordLID).new
@@ -126,7 +155,7 @@ describe Table::Lazy::Fieldlist(FieldlistCell,Cell) do
         fieldlist = Table::Lazy::Fieldlist(FieldlistCell,Cell).new(vt)
         pivot = Table::Lazy::Pivot::Hierarchic(Cell,BaseCell,FieldlistCell).new(vt, fieldlist)
         pivot.size # built
-        cls_col = Table::Lazy::Pivot::FieldlistColumns::PivotClass.value
+        cls_col = Table::Lazy::Pivot::FieldlistColumns::Class.value
         lvl_col = Table::Lazy::Pivot::FieldlistColumns::Level.value
         agg = Table::Lazy::Pivot::Classes::Aggregate.value
         aggs = (0...fieldlist.size[0]).select { |i| fieldlist[[i, cls_col]]? == agg }
@@ -183,7 +212,7 @@ describe Table::Lazy::Fieldlist(FieldlistCell,Cell) do
         vt = configurator.run
         fieldlist = Table::Lazy::Fieldlist(FieldlistCell,Cell).new(vt) # default: Rank=Row L0, who/amount=Agg L0
 
-        cls_col = Table::Lazy::Pivot::FieldlistColumns::PivotClass.value
+        cls_col = Table::Lazy::Pivot::FieldlistColumns::Class.value
         lvl_col = Table::Lazy::Pivot::FieldlistColumns::Level.value
         agg     = Table::Lazy::Pivot::Classes::Aggregate.value
         row_cls = Table::Lazy::Pivot::Classes::Row.value

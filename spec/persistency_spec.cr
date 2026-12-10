@@ -4,6 +4,7 @@ require "spec"
 require "../src/global"
 require "../src/persistency"
 require "../spec/spec_helper"
+require "crymble-ui/testing/perf_counters"
 
 include Persistency # to use FieldLID
 
@@ -300,10 +301,7 @@ describe Persistency::Default do
         l.export(file, table_lid)
         # fourth, read .xlsx back in
         book = XlsxParser::Book.new(file)
-        res = [] of (Array(Bool | Float64 | Int32 | Int64 | String | Time | Nil) | Array(Bool | Float64 | Int32 | Int64 | String | Time)) # TODO(test): verbose union type — extract an alias
-        book.sheets[0].rows.each do |row|
-            res << row.values
-        end
+        res = book.sheets[0].rows.map(&.values).to_a
         # fifth, compare with original data
         res.should eq(data)
 
@@ -346,6 +344,71 @@ describe Persistency::Default do
         l.get_table_lid(person).should eq(table)
         l.get_table_lid(m).should eq(table)
         l.get_table_lid(f).should eq(table)
+    end
+    it "refers_to_kind / has_outward_reference? classify a field-targeted reference and a value field" do
+        l = Persistency::Default.new
+        users = l.add_table("Users")
+        roles = l.add_table("Roles")
+        name = l.add_field(users, "name")
+        # Classic field-targeted reference.
+        owner_field = l.add_field(roles, "owner", name)
+        l.refers_to_kind(owner_field).should eq(:field)
+        l.has_outward_reference?(owner_field).should be_true
+        l.get_outward_reference(owner_field).should eq(name)
+        # Plain value field: no reference of either kind.
+        addr = l.add_field(users, "addr")
+        l.refers_to_kind(addr).should be_nil
+        l.has_outward_reference?(addr).should be_false
+    end
+
+    it "bulk_link_records! creates one link row per (a_record, b_record) pair, idempotently" do
+        # The foundation for the m:n bulk-link UX: in A's shape with an
+        # A ← L → B expansion, the user filters B's shape to a target set
+        # and invokes "link all visible to this A". Under the hood this
+        # primitive does the multi-record creation in one go, skipping
+        # pairs that already have a link row (so the user can run the
+        # action repeatedly without piling up duplicates).
+        l = Persistency::Default.new
+        users = l.add_table("Users")
+        uname = l.add_field(users, "name")
+        a1 = l.add_record(users); l.set_value(uname, a1, "Alice")
+        a2 = l.add_record(users); l.set_value(uname, a2, "Bob")
+        tags = l.add_table("Tags")
+        tname = l.add_field(tags, "name")
+        t1 = l.add_record(tags); l.set_value(tname, t1, "red")
+        t2 = l.add_record(tags); l.set_value(tname, t2, "green")
+        t3 = l.add_record(tags); l.set_value(tname, t3, "blue")
+        t4 = l.add_record(tags); l.set_value(tname, t4, "yellow")
+        link = l.add_table("UserTags")
+        user_ref = l.add_field(link, "user", uname)
+        tag_ref  = l.add_field(link, "tag",  tname)
+        l.get_record_lids(link).size.should eq(0)
+
+        created = l.bulk_link_records!(link, user_ref, a1, tag_ref, [t1, t2, t3])
+        created.size.should eq(3)
+        l.get_record_lids(link).size.should eq(3)
+        # Each created row links Alice to one of the three tags.
+        created.each do |lid|
+            l.get_value(user_ref, lid).should eq(a1)
+        end
+        created.map { |lid| l.get_value(tag_ref, lid) }.to_set.should eq(Set{t1.as(Cell), t2.as(Cell), t3.as(Cell)})
+
+        # Idempotent: re-running with the same (a, b) pairs creates nothing.
+        l.bulk_link_records!(link, user_ref, a1, tag_ref, [t1, t2, t3]).should eq([] of RecordLID)
+        l.get_record_lids(link).size.should eq(3)
+
+        # Partial overlap: only the previously-unseen pair (a1, t4) gets a
+        # fresh row. (a1, t2) is skipped because it already exists.
+        added = l.bulk_link_records!(link, user_ref, a1, tag_ref, [t2, t4])
+        added.size.should eq(1)
+        l.get_value(tag_ref, added.first).should eq(t4)
+        l.get_record_lids(link).size.should eq(4)
+
+        # The (a, b) match is identity-keyed both ways: linking Bob to the
+        # same tag set doesn't collide with Alice's links.
+        bob_added = l.bulk_link_records!(link, user_ref, a2, tag_ref, [t1, t2])
+        bob_added.size.should eq(2)
+        l.get_record_lids(link).size.should eq(6)
     end
     it "testing VT and Persistency commits" do
         l = Persistency::Default.new
@@ -1203,5 +1266,359 @@ describe "Persistency#with_context" do
         end
         p.contexts.size.should eq(before),
             "a raise inside the block left the stack #{p.contexts.size - before} frame(s) deeper"
+    end
+end
+
+# The pending-changes summary scans every stored value, and each Shape's history section asks it on every rebuild.
+# It answers from a cache keyed on what it reads - the store's version and the context's commit window - so a
+# second question with nothing changed scans nothing, also through another context on the same window (two Shapes
+# on one commit); and every change it reads still reaches the answer.
+private def changes_document : {Persistency::Default, TableLID, FieldLID, Array(RecordLID)}
+    l = Persistency::Default.new
+    table = l.add_table("T")
+    fields = (1..3).map { |i| l.add_field(table, "f#{i}", nil) }
+    records = (1..200).map do |i|
+        r = l.add_record(table)
+        fields.each { |f| l.set_value(f, r, "v#{i}") }
+        r
+    end
+    l.close_and_add_commit # the baseline sealed; the next write opens the commit the summary reads
+    l.set_value(fields[0], records[0], "edited")
+    {l, table, fields[0], records}
+end
+
+# The instructions `block` retires on this thread (pinned: the counters refuse a fiber the runtime may move)
+private def instructions(&block : -> _) : Int64
+    sample = nil
+    CrymbleUI.on_gui_thread do
+        counters = CrymbleUI::Testing::PerfCounters.open
+        sample = counters.measure { block.call }
+        counters.close
+    end
+    got = sample.not_nil!
+    pending!("the group got no counters here: pinned events before it leave it too few") unless got.counted
+    got.instructions
+end
+
+# The bound (a spec build, 2026-11-05): the scan of this document retires ~580 K instructions (~1.04 M the first,
+# which fills the store's read cache), the answer from a cache 2.5-3.3 K
+private CHANGES_AGAIN_INSTRUCTIONS = 20_000
+
+describe "changes_in_open_commit, asked again" do
+    it "retires at most #{CHANGES_AGAIN_INSTRUCTIONS} instructions with nothing changed - also through another context on the same commit" do
+        pending!("no perf_event here (kernel.perf_event_paranoid > 2, or no PMU)") unless CrymbleUI::Testing::PerfCounters.available?
+        l, _, _, _ = changes_document
+        first = instructions { l.changes_in_open_commit }
+        again = instructions { l.changes_in_open_commit }
+        other = l.context.clone
+        through_other = instructions { l.with_context(other) { l.changes_in_open_commit } }
+        puts "    [changes again] first #{first}, again #{again}, through another context #{through_other}" if ENV["SPEC_VERBOSE"]?
+        again.should be <= CHANGES_AGAIN_INSTRUCTIONS
+        through_other.should be <= CHANGES_AGAIN_INSTRUCTIONS
+    end
+
+    it "counts a cell written since" do
+        l, table, field, records = changes_document
+        l.changes_in_open_commit[table].cells_changed.should eq(1) # control
+        l.set_value(field, records[1], "edited too")
+        l.changes_in_open_commit[table].cells_changed.should eq(2)
+    end
+
+    it "answers each context for its own commit, asked in turns" do
+        l, table, field, records = changes_document
+        sealed = l.context.clone
+        l.close_and_add_commit # `sealed` stays on the commit holding one edit
+        l.set_value(field, records[1], "next")
+        l.set_value(field, records[2], "next")
+        3.times do
+            l.changes_in_open_commit[table].cells_changed.should eq(2)
+            l.with_context(sealed) { l.changes_in_open_commit[table].cells_changed }.should eq(1)
+        end
+    end
+
+    it "follows the context moved to another commit without a write" do
+        l, table, field, records = changes_document
+        one = l.context.current_commit
+        l.close_and_add_commit
+        l.set_value(field, records[1], "next")
+        l.set_value(field, records[2], "next")
+        two = l.context.current_commit
+        l.changes_in_open_commit[table].cells_changed.should eq(2) # control
+        l.context.current_commit = one
+        l.changes_in_open_commit[table].cells_changed.should eq(1)
+        l.context.current_commit = two
+        l.changes_in_open_commit[table].cells_changed.should eq(2)
+    end
+
+    it "is not changed by what a caller does with the answer" do
+        l, table, _, _ = changes_document
+        l.changes_in_open_commit.clear
+        l.changes_in_open_commit[table].cells_changed.should eq(1)
+    end
+
+    it "counts what a refused transaction left: the rolled-back write is gone" do
+        l, table, field, records = changes_document
+        l.changes_in_open_commit # cached
+        expect_raises(Exception, "refused") do
+            l.transaction do
+                l.set_value(field, records[1], "rolled back")
+                raise "refused"
+            end
+        end
+        l.changes_in_open_commit[table].cells_changed.should eq(1)
+    end
+end
+
+# A query reads each table's record chain once - for its join and for every field of it - and a field's column in one
+# pass: the reads below the caches (bulk reads: a column, or a record chain walked) and the bytes it asks for. (What
+# it answers - joins, removed records, fields and tables - is the singularities spec's and the joins' above.)
+private def query_document : {Persistency::Default, TableLID, Array(FieldLID)}
+    l = Persistency::Default.new
+    table = l.add_table("T")
+    fields = (1..3).map { |i| l.add_field(table, "f#{i}", nil) }
+    200.times do |i|
+        r = l.add_record(table)
+        fields.each { |f| l.set_value(f, r, "v#{i}") }
+    end
+    {l, table, fields}
+end
+
+private def query(l, table, fields) : Array(Array(Persistency::Cell))
+    l.complex_query({table_lids: [table], field_lids: [fields], table_joins: [] of {Int32, Int32}, where_not_nil_columns: [] of Int32}, false)
+end
+
+# The bound (a spec build, 2026-11-05): this query asks 220,108 bytes; with each field's record chain walked again and
+# its column copied twice, 439,036
+private QUERY_BYTES = 300_000
+
+describe "complex_query's reads" do
+    it "walks each table's record chain once: one bulk read for it, and one a field" do
+        l, table, fields = query_document
+        query(l, table, fields).size.should eq(200) # control
+        before = Persistency::Backend::Memory.bulk_reads
+        query(l, table, fields)
+        (Persistency::Backend::Memory.bulk_reads - before).should be <= 1 + fields.size
+    end
+
+    it "asks at most #{QUERY_BYTES} bytes for 200 records of three fields" do
+        l, table, fields = query_document
+        query(l, table, fields) # warm: the store's read cache filled
+        bytes = 0_i64
+        CrymbleUI.on_gui_thread do # pinned: the counters refuse a fiber the runtime may move
+            counters = CrymbleUI::Testing::PerfCounters.open
+            bytes = counters.measure { query(l, table, fields) }.gc_bytes
+            counters.close
+        end
+        puts "    [query] #{bytes} bytes" if ENV["SPEC_VERBOSE"]?
+        bytes.should be <= QUERY_BYTES
+    end
+
+    it "answers as before: every record's values in rank order" do
+        l, table, fields = query_document
+        rows = query(l, table, fields)
+        rows.map { |row| row[1] }.should eq((1..200).map(&.to_i64)) # the ranks
+        rows.map { |row| row[2..] }.should eq((0...200).map { |i| ["v#{i}", "v#{i}", "v#{i}"] })
+    end
+end
+
+# THE WRITE LOG: every value write the store takes is kept as an entry - its version, field, record and commit - so a
+# table can be told which cells moved since the version it read; every other move of the version (a metadata write,
+# a commit opened, writes floated, a rollback, a clone, a load) raises the log's FLOOR, below which the store cannot
+# say ("nil": re-derive). Each floor row first shows the log answering, so it is red while no log is kept.
+private def logged_document : {Persistency::Default, FieldLID, RecordLID, TableLID}
+    l = Persistency::Default.new
+    table = l.add_table("T")
+    field = l.add_field(table, "f", nil)
+    record = l.add_record(table)
+    l.set_value(field, record, "a") # the commit open from here on
+    {l, field, record, table}
+end
+
+# A value write after `v`: the log names it.
+private def logged_write(l, field, record, value) : Int32
+    v = l.version
+    l.set_value(field, record, value)
+    l.value_writes_since(v).try(&.to_a).should eq([Persistency::WriteEntry.new(l.version, field, record, l.context.current_commit)])
+    v
+end
+
+describe "the store's write log" do
+    it "keeps each value write as exactly its entry, oldest first" do
+        l, field, record, _ = logged_document
+        v = l.version
+        l.set_value(field, record, "b")
+        l.set_value(field, record, "c")
+        entries = l.value_writes_since(v).try(&.to_a)
+        entries.should eq([Persistency::WriteEntry.new(v + 1, field, record, l.context.current_commit),
+                           Persistency::WriteEntry.new(v + 2, field, record, l.context.current_commit)])
+        l.value_writes_since(l.version).try(&.size).should eq(0) # nothing since now - and it can say so
+    end
+
+    {
+        "a metadata write (a record added)" => ->(l : Persistency::Default, table : TableLID) { l.add_record(table); nil },
+        "a commit opened"                   => ->(l : Persistency::Default, table : TableLID) { l.close_and_add_commit; nil },
+        "writes floated to another commit"  => ->(l : Persistency::Default, table : TableLID) {
+            from = l.context.current_commit
+            l.close_and_add_commit
+            l.float_writes(from: from, to: l.context.current_commit, defer_tables: Set{table})
+            nil
+        },
+        "a rolled-back transaction" => ->(l : Persistency::Default, table : TableLID) {
+            l.transaction { l.add_record(table); raise "refused" } rescue nil
+            nil
+        },
+    }.each do |move, act|
+        it "cannot say past #{move}: its floor rises" do
+            l, field, record, table = logged_document
+            v = logged_write(l, field, record, "b")
+            act.call(l, table)
+            l.value_writes_since(v).should be_nil
+            l.value_writes_since(l.version).try(&.size).should eq(0)
+        end
+    end
+
+    it "starts a clone with a log of its own: empty, its floor at the copied version" do
+        l, field, record, _ = logged_document
+        v = logged_write(l, field, record, "b")
+        copy = l.clone
+        copy.value_writes_since(v).should be_nil
+        copy.value_writes_since(copy.version).try(&.size).should eq(0)
+        l.set_value(field, record, "c") # the original's log is not the clone's
+        copy.value_writes_since(copy.version).try(&.size).should eq(0)
+        l.value_writes_since(v).try(&.size).should eq(2)
+    end
+
+    it "starts a loaded store with an empty log" do
+        l, field, record, _ = logged_document
+        logged_write(l, field, record, "b")
+        loaded = Persistency::Default.new
+        loaded.load(l.save)
+        loaded.value_writes_since(loaded.version).try(&.size).should eq(0)
+        loaded.value_writes_since(loaded.version - 1).should be_nil
+    end
+
+    it "keeps log_limit writes; past them, it cannot say" do
+        l, field, record, _ = logged_document
+        Persistency.log_limit = 3
+        v = l.version
+        4.times { |i| l.set_value(field, record, "v#{i}") }
+        l.value_writes_since(v).should be_nil
+        l.value_writes_since(v + 1).try(&.size).should eq(3)
+    ensure
+        Persistency.log_limit = 4096
+    end
+
+    it "logs nothing for a write a transaction rolled back" do
+        l, field, record, _ = logged_document
+        logged_write(l, field, record, "b")
+        l.transaction { l.set_value(field, record, "c"); raise "refused" } rescue nil
+        l.get_value(field, record).should eq("b")
+        l.value_writes_since(l.version).try(&.size).should eq(0)
+    end
+
+    # What the unsaved-changes test compares: the contents' version comes back with the contents, the version does not
+    it "holds the contents' version through a rollback, and moves it with the next write" do
+        l, field, record, _ = logged_document
+        logged_write(l, field, record, "b")
+        held = l.version
+        l.content_version.should eq(held)
+        l.transaction { l.set_value(field, record, "c"); raise "refused" } rescue nil
+        l.version.should be > held
+        l.content_version.should eq(held)
+        l.set_value(field, record, "d")
+        l.content_version.should eq(l.version)
+    end
+
+    it "asserts on a version it has not reached" do
+        l, _, _, _ = logged_document
+        expect_raises(CrymbleUI::InvariantViolation) { l.value_writes_since(l.version + 1) }
+    end
+end
+
+# THE READ CAPTURE: the fields a rebuild reads, noted where they are read - a read the store's own cache answers
+# included - so a table knows what its rebuild rested on. A write never runs inside one.
+describe "the store's read capture" do
+    it "notes a read its cache answered" do
+        l, field, record, _ = logged_document
+        l.get_value(field, record) # cached from here on
+        l.capture_reads { l.get_value(field, record) }.should eq({field => Persistency::Role::Structure})
+    end
+
+    it "notes a column read in bulk" do
+        l, field, _, _ = logged_document
+        l.capture_reads { l.get_field(field) }.should eq({field => Persistency::Role::Structure})
+    end
+
+    it "refuses a transaction inside a capture (asserted: a write never runs inside a rebuild)" do
+        l, field, record, _ = logged_document
+        expect_raises(CrymbleUI::InvariantViolation) { l.capture_reads { l.transaction { l.set_value(field, record, "b") } } }
+    end
+end
+
+# A READ-ONLY WINDOW: a Context made by read_only_clone(reason) - a Shape showing a commit's changes reads through
+# one. The store refuses every data and metadata write in it, with that reason, before anything on the write side
+# changes: data, version counters, commit states, LIDs. These calls run outside any transaction; inside one, the
+# refusal comes first too (a transaction in a read-only window is refused at its entry).
+describe "a read-only Context" do
+    reason = "read-only here"
+
+    # A store with a table, a field and a record, committed; then one value written in the open commit.
+    open_store = ->{
+        l = Persistency::Default.new
+        table = l.add_table("T")
+        field = l.add_field(table, "F")
+        record = l.add_record(table)
+        l.set_value(field, record, "a")
+        l.close_and_add_commit
+        l.set_value(field, record, "b")
+        {l, table, field, record}
+    }
+
+    {
+        "a value write"           => ->(l : Persistency::Default, t : TableLID, f : FieldLID, r : RecordLID) { l.set_value(f, r, "c"); nil },
+        "a metadata write"        => ->(l : Persistency::Default, t : TableLID, f : FieldLID, r : RecordLID) { l.set_value(MetaFieldLIDs::Names, f, "G"); nil },
+        "a record added"          => ->(l : Persistency::Default, t : TableLID, f : FieldLID, r : RecordLID) { l.add_record(t); nil },
+        "a field added"           => ->(l : Persistency::Default, t : TableLID, f : FieldLID, r : RecordLID) { l.add_field(t, "G"); nil },
+        "a table added"           => ->(l : Persistency::Default, t : TableLID, f : FieldLID, r : RecordLID) { l.add_table("U"); nil },
+        "a commit"                => ->(l : Persistency::Default, t : TableLID, f : FieldLID, r : RecordLID) { l.close_and_add_commit; nil },
+        "writes floated"          => ->(l : Persistency::Default, t : TableLID, f : FieldLID, r : RecordLID) {
+            c = l.context.current_commit; l.float_writes(from: c, to: c, defer_tables: Set{t}); nil },
+        "a transaction"           => ->(l : Persistency::Default, t : TableLID, f : FieldLID, r : RecordLID) { l.transaction { }; nil },
+    }.each do |write, act|
+        it "refuses #{write} with its reason, and nothing on the write side moves" do
+            l, table, field, record = open_store.call
+            window = l.context.read_only_clone(reason)
+            before = {l.version, l.meta_version, l.save}
+            l.with_context(window) do
+                expect_raises(ConditionsNotMet, reason) { act.call(l, table, field, record) }
+            end
+            {l.version, l.meta_version, l.save}.should eq(before)
+            window.current_commit.should eq(l.context.current_commit)
+        end
+    end
+
+    # A refused commit leaves the open commit open: the next write elsewhere lands on it.
+    it "leaves the open commit open after a refused commit" do
+        l, _table, field, record = open_store.call
+        open = l.context.current_commit
+        l.with_context(l.context.read_only_clone(reason)) do
+            expect_raises(ConditionsNotMet, reason) { l.close_and_add_commit }
+        end
+        l.set_value(field, record, "c")
+        l.context.current_commit.should eq(open)
+    end
+
+    it "is read-only in a dup, and writable in a clone and a writable_dup - the dup and the writable_dup keep its version" do
+        l, _table, field, record = open_store.call
+        window = l.context.read_only_clone(reason)
+        window.current_commit = window.current_commit # its version moves past 0
+        window.dup.read_only_reason.should eq(reason)
+        window.dup.version.should eq(window.version)
+        window.clone.read_only_reason.should be_nil
+        window.clone.version.should eq(0)
+        window.writable_dup.read_only_reason.should be_nil
+        window.writable_dup.version.should eq(window.version)
+        l.with_context(window.writable_dup) { l.set_value(field, record, "c") }
+        l.with_context(window.clone) { l.get_value(field, record) }.should eq("c")
     end
 end

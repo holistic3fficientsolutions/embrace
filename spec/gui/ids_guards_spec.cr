@@ -1,3 +1,5 @@
+require "spec"
+require "../../spec/spec_helper"
 require "./support/embrace_ui"
 
 # GUARDS ON EMBRACE'S LOGICAL WIDGET IDS (GUI::Ids, doc/modules/07-app.md): every widget a user acts

@@ -109,7 +109,8 @@ lib/crymble-ui/bin/crymble-web serve embrace  # try it: http://127.0.0.1:8765/
 tag `v<version>` and crymble-ui on its own release tag, both published and without changes - the page links exactly
 those as its source (AGPL). Deploy by copying `bin/web/embrace/` to any static web server - h3o.de serves the
 latest release's at [h3o.de/demo](https://h3o.de/demo), from `public/demo/embrace/` of the site's repository. `web/smoke.mjs` (the page
-in headless Chromium) and `web/spec-wasm.sh` (the non-GUI specs in the web build) check it.
+in headless Chromium) and `web/spec-wasm.sh` (the non-GUI specs that compile Embrace's source, in the web build) check
+it - by hand before publishing; no CI job runs them.
 
 ## License
 

@@ -55,6 +55,11 @@ Each node gets a `{prefix, main, postfix}` triple stored in `@display_name`:
 The Configurator is pinned to a context (its Shape's) and reads it whatever context is on top of
 the stack; so does its VirtualTable, for every read and write. It rebuilds its tree lazily when
 `meta_version_in(context)` changes - metadata, or that context moving - or after `context=`.
+(The VirtualTable built on it re-derives only when something it read as structure moved -
+a reference field of its graph, a field its references show, a metadata write, its context or
+its Configurator; a value write to a field it only lays out is patched into its rows, from the
+store's write log, and one to a field it does not read, or on a commit its context does not see,
+changes nothing.)
 `update` calls `update_table` and `update_field` recursively, using a stash of
 previous tree nodes (keyed by `{parent, edge}`) to preserve `is_expanded` and
 `is_selected` states across rebuilds.
@@ -126,6 +131,23 @@ The `ShowAll` pseudo-field controls how reference fields behave:
   where you want to see empty slots.
 - **ShowAll = false** (default): Only actually referenced values appear.
 
+**A record added is shown.** `VirtualTable#hyperplane_add` switches ShowAll on for the record's table when it is off,
+then narrows back: off again if the record is still found without it (its fingerprint), else it stays on; on a raise
+it is switched back. A Shape's filter is one more such layer (`Filter::Filtered`, doc/08 "Filters"): it ticks the new
+record's own value in each filter that would hide it - the narrowest widening; a filter the record passes is not
+touched.
+
+**A record below a header (`make_sibling`).** A header Insert on a reference hands the VT the candidates of a new
+group; the VT makes the lowest record that shows one. The constraints (the candidates, the outer groups' values) are
+propagated backward along every reference (`constrain_all`: each node after every node it references, fused over all
+its out-edges - a table referenced from two places constrains both). The walk then visits the nodes from the
+candidate's table back, each after every node it references: a record is found again only through an in-edge's rank ->
+record map, so a node with no in-edge, or with an empty constraint (or none: an orphaned reference), gets a NEW record
+(its rank: after every record of its table, moved to a Rank cluster's rank if it has one); any other reuses its
+constraint's first rank. The rank chosen is propagated back the same way (`constrain_backward`): a node referencing it
+keeps only the records that reference it - so a reused record already references every record chosen, and a new one is
+linked to them. A hidden record is never re-pointed to another candidate.
+
 ### Map Cell and Map Hyperplane
 
 As a `Table::Lazy::Raw::Base(U)`, VirtualTable implements the core lazy table interface:
@@ -182,7 +204,10 @@ When `VirtualTable#[]?` encounters a reference field, it constructs a `Reference
 with:
 - All available target values
 - A `ReferenceModifier` that writes back to the persistency layer
-- A `ReferenceConstrainer` that computes valid ranks given constraints
+- A `ReferenceConstrainer` that computes valid ranks given constraints (nil when no constraint reaches the column)
+
+The cell builds nothing per target record: its dropdown order is asked of the constrainer only when the dropdown is
+listed, and the unconstrained order (ranks 1..n-1, then 0) is derived - building a VT stays linear in its rows.
 
 The VT itself does **not** store constraints — constraints are applied externally
 (by `Pivot::Hierarchic` or the GUI layer).

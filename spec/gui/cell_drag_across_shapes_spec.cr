@@ -1,3 +1,5 @@
+require "spec"
+require "../../spec/spec_helper"
 require "./support/embrace_ui"
 
 # A CELL DROPPED ON ANOTHER SHAPE. A cell's place is a place in its own Shape's grid; applied to another
@@ -68,7 +70,8 @@ describe "a cell dragged onto another Shape" do
         why.should match(/does not accept/)
     end
 
-    # Only a drag that moves a cell ends a pending cut (doc/08); a refused one moves nothing.
+    # A refused drag moves nothing, so it leaves a pending cut alone (doc/08: a cut ends on a change to what its
+    # Shape reads).
     it "leaves a pending cut in the source Shape" do
         ui, a, b = two_shapes("Zoo")
         ui.cut_cell(a, 2, "Name")

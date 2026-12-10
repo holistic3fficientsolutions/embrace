@@ -2,35 +2,21 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
 require "../persistency"
+require "../table/pivot" # the field list's columns and classes
 require "crymble-ui"
 require "./theme_colors" # registers embrace's app-owned Theme color tokens (fieldlist.*)
 
-# Fieldlist constants and adapter interface
+# Fieldlist adapter interface
 # The widget implementation is in shape.cr as part of the CrymbleUI build tree.
 
-module GUI::Widget::FieldlistConstants
-    enum ColumnIndices
-        Rank            # -> Int64
-        Class           # -> RowClass
-        Level           # -> Int64
-        SortAscending   # -> Bool
-        Name            # -> String
-    end
-    enum RowClass
-        Unused
-        ColumnHeader
-        RowHeader
-        Aggregate
-    end
-end
-
 module Interface::GUI::FieldlistAdapter(T)
-    include ::GUI::Widget::FieldlistConstants
-    alias Index = {Int32, ColumnIndices}
+    alias Columns = Table::Lazy::Pivot::FieldlistColumns
+    alias Classes = Table::Lazy::Pivot::Classes
+    alias Index = {Int32, Columns}
     abstract def version : Int32
     abstract def size : Int32 # #rows
-    abstract def cell_read(index : Index) : T | RowClass
-    abstract def cell_assign(index : Index, value : T | RowClass) : Nil
+    abstract def cell_read(index : Index) : T | Classes # the Class column read as a Classes
+    abstract def cell_assign(index : Index, value : T | Classes) : Nil
 end
 
 # Drag data for fieldlist fields (payload = adapter row index)
@@ -63,7 +49,7 @@ class FieldlistSpacer < CrymbleUI::Widget
         super(id: nil)
     end
 
-    def measure(constraints : CrymbleUI::BoxConstraints) : CrymbleUI::Size
+    def perform_measure(constraints : CrymbleUI::BoxConstraints) : CrymbleUI::Size
         constraints.constrain(CrymbleUI::Size.new(MIN_SIZE, MIN_SIZE))
     end
 
@@ -132,11 +118,7 @@ end
 # Module mixin: gives fieldlist build methods access to CrymbleUI::App DSL
 # (text, widget, request_rebuild, etc.) when included into EmbraceApp.
 module FieldlistGrid
-    # --- Theme-aware colors (shared with the perspective matrix headers) ---
-    private def fl_col_bg;   GUI::FieldClassColors.col_bg;  end
-    private def fl_row_bg;   GUI::FieldClassColors.row_bg;  end
-    private def fl_free_bg;  GUI::FieldClassColors.free_bg; end
-    private def fl_agg_bg;   GUI::FieldClassColors.agg_bg;  end
+    # --- Theme-aware colors (the section colours are GUI::FieldClassColors, shared with the perspective matrix headers) ---
     private def fl_drag_hl;  CrymbleUI::Theme.current["fieldlist.drag_hl"]; end
     # The Perspective paints its drop target as an OPAQUE decal on the matrix's additive cursor
     # overlay, so it reads on any cell. A DropZoneBox highlight is an ordinary alpha composite over
@@ -148,14 +130,9 @@ module FieldlistGrid
     private def fl_drag_op;  GUI::AppTheme.fieldlist_drag_opacity; end
     private def fl_spacer;   CrymbleUI::Theme.current["fieldlist.spacer"]; end
 
-    # Slightly shift a color for even-level distinction
-    private def fl_shift_color(base : CrymbleUI::Color, level : Int32) : CrymbleUI::Color
-        GUI::FieldClassColors.shift_color(base, level)
-    end
-
     # Field data extracted from adapter for grid building
     # `key`: the column's logical key (GUI::Ids.path_key), computed once per row per build.
-    private record FieldInfo, ri : Int32, name : String, row_class : GUI::Widget::FieldlistConstants::RowClass, level : Int32, rank : Int32, sort_ascending : Bool, key : String
+    private record FieldInfo, ri : Int32, name : String, row_class : Table::Lazy::Pivot::Classes, level : Int32, rank : Int32, sort_ascending : Bool, key : String
 
     # Logical ids of the field list (test handles, never shown): a field by its column key, a section
     # and its append zone by the section in the user's words and the level as the hover text counts it
@@ -166,12 +143,12 @@ module FieldlistGrid
 
     # A section's id suffix: the section in the user's words, the level as the hover text counts it
     # (the stored level + 1). The one place that base is decided.
-    private def fl_section_suffix(row_class : GUI::Widget::FieldlistConstants::RowClass, stored_level : Int32) : String
+    private def fl_section_suffix(row_class : Table::Lazy::Pivot::Classes, stored_level : Int32) : String
         word = case row_class
-               in .column_header? then "columns"
-               in .row_header?    then "rows"
-               in .aggregate?     then "aggregates"
-               in .unused?        then "unused"
+               in .column?    then "columns"
+               in .row?       then "rows"
+               in .aggregate? then "aggregates"
+               in .unused?    then "unused"
                end
         "#{word}_#{stored_level + 1}"
     end
@@ -192,11 +169,11 @@ module FieldlistGrid
 
         # Read all fields from adapter
         fields = (0...num_rows).map do |ri|
-            name = adapter.cell_read({ri, GUI::Widget::FieldlistConstants::ColumnIndices::Name}).to_s
-            row_class = adapter.cell_read({ri, GUI::Widget::FieldlistConstants::ColumnIndices::Class}).as(GUI::Widget::FieldlistConstants::RowClass)
-            level = adapter.cell_read({ri, GUI::Widget::FieldlistConstants::ColumnIndices::Level}).as(Int64).to_i
-            rank = adapter.cell_read({ri, GUI::Widget::FieldlistConstants::ColumnIndices::Rank}).as(Int64).to_i
-            sort_val = adapter.cell_read({ri, GUI::Widget::FieldlistConstants::ColumnIndices::SortAscending})
+            name = adapter.cell_read({ri, Table::Lazy::Pivot::FieldlistColumns::Name}).to_s
+            row_class = adapter.cell_read({ri, Table::Lazy::Pivot::FieldlistColumns::Class}).as(Table::Lazy::Pivot::Classes)
+            level = adapter.cell_read({ri, Table::Lazy::Pivot::FieldlistColumns::Level}).as(Int64).to_i
+            rank = adapter.cell_read({ri, Table::Lazy::Pivot::FieldlistColumns::Rank}).as(Int64).to_i
+            sort_val = adapter.cell_read({ri, Table::Lazy::Pivot::FieldlistColumns::SortAscending})
             is_asc = sort_val == true || sort_val == 1_i64
             FieldInfo.new(ri: ri, name: name, row_class: row_class, level: level, rank: rank, sort_ascending: is_asc,
                 key: shape.field_key(ri))
@@ -204,7 +181,7 @@ module FieldlistGrid
 
         # Max level from col/row fields only (+ 1 extra empty level for expansion)
         max_level = fields.select { |f|
-            f.row_class.column_header? || f.row_class.row_header?
+            f.row_class.column? || f.row_class.row?
         }.max_of?(&.level) || -1
 
         # Build inside-out: start with aggregates, then wrap each level
@@ -223,8 +200,8 @@ module FieldlistGrid
         agg_fields = fields.select(&.row_class.aggregate?).sort_by(&.rank)
 
         if agg_fields.empty?
-            return build_fl_section("Aggregates", agg_fields, fl_agg_bg, shape, adapter,
-                GUI::Widget::FieldlistConstants::RowClass::Aggregate, 0, show_sort: false)
+            return build_fl_section("Aggregates", agg_fields, GUI::FieldClassColors.agg_bg, shape, adapter,
+                Table::Lazy::Pivot::Classes::Aggregate, 0, show_sort: false)
         end
 
         # Group by level. Aggregate levels are dense — Fieldlist#update enforces "no left gaps" — so we
@@ -243,12 +220,12 @@ module FieldlistGrid
 
             cells = line_fields.map do |field|
                 field_handler = make_fl_drop_handler(adapter, shape,
-                    GUI::Widget::FieldlistConstants::RowClass::Aggregate, field.level, field.rank)
+                    Table::Lazy::Pivot::Classes::Aggregate, field.level, field.rank)
 
                 drop_zone = CrymbleUI::DropZoneBox.new(
                     accept_types: ["fieldlist_field"],
                     on_drop_handler: field_handler,
-                    background_color: fl_agg_bg,
+                    background_color: GUI::FieldClassColors.agg_bg,
                     hover_color: fl_drag_hl,
                     highlight_opacity: fl_drag_op,
                     id: fl_id("field", shape, field.key),
@@ -267,14 +244,14 @@ module FieldlistGrid
 
             # Trailing drop target for appending to this level
             line_handler = make_fl_drop_handler(adapter, shape,
-                GUI::Widget::FieldlistConstants::RowClass::Aggregate, level, insert_rank)
+                Table::Lazy::Pivot::Classes::Aggregate, level, insert_rank)
             trailing = CrymbleUI::DropZoneBox.new(
                 accept_types: ["fieldlist_field"],
                 on_drop_handler: line_handler,
                 background_color: nil,
                 hover_color: fl_drag_hl,
                 highlight_opacity: fl_drag_op,
-                id: fl_id("zone", shape, fl_section_suffix(GUI::Widget::FieldlistConstants::RowClass::Aggregate, level)),
+                id: fl_id("zone", shape, fl_section_suffix(Table::Lazy::Pivot::Classes::Aggregate, level)),
             )
             trailing.add_child(CrymbleUI::Text.new("  ", font_scale: -1))
             trailing.hover_text = "Aggregates block"
@@ -282,20 +259,20 @@ module FieldlistGrid
 
             # Wrap this level's cells in its own RecursiveGrid (single row)
             inner_grid = CrymbleUI::RecursiveGrid.new(content: [cells], spacing: 4.0,
-                id: fl_id("section", shape, fl_section_suffix(GUI::Widget::FieldlistConstants::RowClass::Aggregate, level)))
+                id: fl_id("section", shape, fl_section_suffix(Table::Lazy::Pivot::Classes::Aggregate, level)))
             [inner_grid.as(CrymbleUI::Widget)]
         end
 
         # Trailing empty row (drop target to create new level)
         empty_handler = make_fl_drop_handler(adapter, shape,
-            GUI::Widget::FieldlistConstants::RowClass::Aggregate, outer_level, 0)
+            Table::Lazy::Pivot::Classes::Aggregate, outer_level, 0)
         empty_cell = CrymbleUI::DropZoneBox.new(
             accept_types: ["fieldlist_field"],
             on_drop_handler: empty_handler,
             background_color: nil,
             hover_color: fl_drag_hl,
             highlight_opacity: fl_drag_op,
-            id: fl_id("zone", shape, fl_section_suffix(GUI::Widget::FieldlistConstants::RowClass::Aggregate, outer_level)), # a new line
+            id: fl_id("zone", shape, fl_section_suffix(Table::Lazy::Pivot::Classes::Aggregate, outer_level)), # a new line
         )
         empty_cell.add_child(CrymbleUI::Text.new("  ", font_scale: -1))
         empty_cell.hover_text = "Aggregates block"
@@ -312,26 +289,26 @@ module FieldlistGrid
     #   [Rows]      [v_spacer] [inner]
     private def build_fl_level(shape : ShapeState, adapter : FieldlistAdapter, fields : Array(FieldInfo),
                                level : Int32, inner : CrymbleUI::Widget, max_level : Int32) : CrymbleUI::Widget
-        col_fields = fields.select { |f| f.row_class.column_header? && f.level == level }.sort_by(&.rank)
-        row_fields = fields.select { |f| f.row_class.row_header? && f.level == level }.sort_by(&.rank)
+        col_fields = fields.select { |f| f.row_class.column? && f.level == level }.sort_by(&.rank)
+        row_fields = fields.select { |f| f.row_class.row? && f.level == level }.sort_by(&.rank)
 
-        col_bg = fl_shift_color(fl_col_bg, level)
-        row_bg = fl_shift_color(fl_row_bg, level)
+        col_bg = GUI::FieldClassColors.shift_color(GUI::FieldClassColors.col_bg, level)
+        row_bg = GUI::FieldClassColors.shift_color(GUI::FieldClassColors.row_bg, level)
 
         # Top-left: Unused at level 0, empty label otherwise
         tl = if level == 0
             free_fields = fields.select(&.row_class.unused?).sort_by(&.rank)
-            build_fl_section("Unused", free_fields, fl_free_bg, shape, adapter,
-                GUI::Widget::FieldlistConstants::RowClass::Unused, 0, show_sort: false)
+            build_fl_section("Unused", free_fields, GUI::FieldClassColors.free_bg, shape, adapter,
+                Table::Lazy::Pivot::Classes::Unused, 0, show_sort: false)
         else
             # Empty placeholder at non-zero levels (no bars, just occupies minimum space)
             FieldlistSpacer.new(horizontal: false, vertical: false)
         end
 
         columns_section = build_fl_section("Columns L#{level}", col_fields, col_bg, shape, adapter,
-            GUI::Widget::FieldlistConstants::RowClass::ColumnHeader, level)
+            Table::Lazy::Pivot::Classes::Column, level)
         rows_section = build_fl_section("Rows L#{level}", row_fields, row_bg, shape, adapter,
-            GUI::Widget::FieldlistConstants::RowClass::RowHeader, level)
+            Table::Lazy::Pivot::Classes::Row, level)
 
         # Spacers with oriented bars (matching demo SpacerWidget)
         h_spacer1 = FieldlistSpacer.new(horizontal: true, vertical: false)
@@ -354,7 +331,7 @@ module FieldlistGrid
     # show_sort: false for Unused/Aggregate sections (no sort checkmarks)
     private def build_fl_section(label : String, section_fields : Array(FieldInfo), bg : CrymbleUI::Color,
                                  shape : ShapeState, adapter : FieldlistAdapter,
-                                 target_class : GUI::Widget::FieldlistConstants::RowClass,
+                                 target_class : Table::Lazy::Pivot::Classes,
                                  target_level : Int32, show_sort : Bool = true) : CrymbleUI::Widget
         insert_rank = section_fields.empty? ? 0 : section_fields.last.rank + 1
         outer_handler = make_fl_drop_handler(adapter, shape, target_class, target_level, insert_rank)
@@ -362,10 +339,10 @@ module FieldlistGrid
 
         # Hover info string
         section_info = case target_class
-            when GUI::Widget::FieldlistConstants::RowClass::Aggregate    then "Aggregates block"
-            when GUI::Widget::FieldlistConstants::RowClass::Unused       then "Unused block"
-            when GUI::Widget::FieldlistConstants::RowClass::ColumnHeader then "Columns cluster block, level #{target_level + 1}"
-            when GUI::Widget::FieldlistConstants::RowClass::RowHeader    then "Rows cluster block, level #{target_level + 1}"
+            when Table::Lazy::Pivot::Classes::Aggregate then "Aggregates block"
+            when Table::Lazy::Pivot::Classes::Unused    then "Unused block"
+            when Table::Lazy::Pivot::Classes::Column    then "Columns cluster block, level #{target_level + 1}"
+            when Table::Lazy::Pivot::Classes::Row       then "Rows cluster block, level #{target_level + 1}"
             else label
             end
 
@@ -405,7 +382,7 @@ module FieldlistGrid
                         box_scale: -1,
                         id: fl_id("sort", shape, field.key),
                     ) do
-                        adapter.cell_assign({captured_ri, GUI::Widget::FieldlistConstants::ColumnIndices::SortAscending}, !captured_asc)
+                        adapter.cell_assign({captured_ri, Table::Lazy::Pivot::FieldlistColumns::SortAscending}, !captured_asc)
                         request_rebuild
                     end
                     sort_cb.hover_text = "#{section_info}, sort ascending?"
@@ -461,15 +438,15 @@ module FieldlistGrid
 
     # Create a drop handler that moves a field to the target section/position
     private def make_fl_drop_handler(adapter : FieldlistAdapter, shape : ShapeState,
-                                     target_class : GUI::Widget::FieldlistConstants::RowClass,
+                                     target_class : Table::Lazy::Pivot::Classes,
                                      target_level : Int32,
                                      insert_rank : Int32) : Proc(CrymbleUI::DragData, CrymbleUI::Vec2, Nil)
         ->(data : CrymbleUI::DragData, _pos : CrymbleUI::Vec2) {
             if data.is_a?(FieldDragData)
             source_ri = data.row_index
-            old_class = adapter.cell_read({source_ri, GUI::Widget::FieldlistConstants::ColumnIndices::Class})
-            old_level = adapter.cell_read({source_ri, GUI::Widget::FieldlistConstants::ColumnIndices::Level}).as(Int64).to_i
-            old_rank = adapter.cell_read({source_ri, GUI::Widget::FieldlistConstants::ColumnIndices::Rank}).as(Int64).to_i
+            old_class = adapter.cell_read({source_ri, Table::Lazy::Pivot::FieldlistColumns::Class})
+            old_level = adapter.cell_read({source_ri, Table::Lazy::Pivot::FieldlistColumns::Level}).as(Int64).to_i
+            old_rank = adapter.cell_read({source_ri, Table::Lazy::Pivot::FieldlistColumns::Rank}).as(Int64).to_i
 
             rank_target = insert_rank
             # When moving from a different section, adjust rank if source was before target
@@ -477,9 +454,9 @@ module FieldlistGrid
                 rank_target -= 1 if old_rank < rank_target
             end
 
-            adapter.cell_assign({source_ri, GUI::Widget::FieldlistConstants::ColumnIndices::Class}, target_class)
-            adapter.cell_assign({source_ri, GUI::Widget::FieldlistConstants::ColumnIndices::Level}, target_level.to_i64)
-            adapter.cell_assign({source_ri, GUI::Widget::FieldlistConstants::ColumnIndices::Rank}, rank_target.to_i64) # must be last
+            adapter.cell_assign({source_ri, Table::Lazy::Pivot::FieldlistColumns::Class}, target_class)
+            adapter.cell_assign({source_ri, Table::Lazy::Pivot::FieldlistColumns::Level}, target_level.to_i64)
+            adapter.cell_assign({source_ri, Table::Lazy::Pivot::FieldlistColumns::Rank}, rank_target.to_i64) # must be last
             request_rebuild
             end
         }

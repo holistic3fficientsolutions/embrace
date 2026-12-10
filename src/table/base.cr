@@ -16,40 +16,12 @@ abstract class Table::Base(T)
     def each # construct an iterator
         TableIterator(T).new(self)
     end
-    def to_csv # works only for <= 3 dimensions
-        assert(!(size.size>3))
-        seps = StaticArray["\n", ";", "/"]
-        String.build do |str|
-            virgin = true
-            each.with_dim do |el, dim|
-                sep = virgin ? "" : seps[dim]
-                str << "#{sep}#{el}"
-                virgin = false
-            end
-        end
-    end
     def to_a
         res = Array(T).new
         each do |el|
             res << el
         end
         res
-    end
-    def to_a2 # 2-dim only due to Crystal's static typing; TODO(table): could generalise to a fixed number of dimensions via macros
-        assert(!(size.size!=2))
-        res = Array(Array(T)).new
-        if size.min > 0 # convention: we only fill in subarrays if all dimensions have values
-            res << Array(T).new # start with a first row
-            each.with_dim do |el,dim|
-                res << Array(T).new if dim==0
-                res[-1] << el
-            end
-        end
-        res
-    end
-    def to_s # works only for 2 dimensions (due to layouting) and only for T==String
-        assert(!(size.size>2))
-        to_a2.to_s2
     end
     protected def in_bounds?(index : Index) : Bool # helper method for subclasses
         s = size
@@ -83,36 +55,13 @@ abstract class Table::Base(T)
             end
         end
 
-        # adapted from iterator.cr; this is mainly used to provide a one-liner generic Table#to_csv
-        def with_dim # w/o block
-            WithDim(self.class, T).new(self)
-        end
-        def with_dim # w/ block
-            each do |value|
-                yield(value, @dim)
-            end
-        end
-        private class WithDim(I, T)
-            include Iterator({T, Int32})
-            include IteratorWrapper
-            def initialize(@iterator : I)
-            end
-            def next
-                {wrapped_next, @iterator.dim}
-            end
-        end
-
         def initialize(@parent : Base(T))
             @index = Index.new(@parent.size.size, 0)
             @index[-1] = -1
             @index_valid = (@parent.size.min > 0)
-            @dim = 0
         end
         def index
             @index
-        end
-        def dim
-            @dim
         end
         def next
             if @index_valid
@@ -124,13 +73,11 @@ abstract class Table::Base(T)
                     i -= 1
                 end
                 if i>=0
-                    @dim = i
                     while i<s.size-1
                         i += 1
                         @index[i] = 0
                     end
                 else
-                    @dim = 0
                     @index_valid = false
                 end
             end

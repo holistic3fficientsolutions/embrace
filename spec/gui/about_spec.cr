@@ -1,3 +1,5 @@
+require "spec"
+require "../../spec/spec_helper"
 require "./support/embrace_ui"
 
 # About names what this build of Embrace is made of. In the desktop build that is CSFML, SFML and the

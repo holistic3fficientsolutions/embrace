@@ -1,3 +1,5 @@
+require "spec"
+require "../../spec/spec_helper"
 require "./support/embrace_ui"
 
 # GUARDS ON THE SPEC SUPPORT ITSELF (spec/gui/support/embrace_ui.cr): a helper that resolves a name to
@@ -78,6 +80,46 @@ describe Fixtures do
 end
 
 describe EmbraceUI do
+    # THE REVEAL (EmbraceUI::Driver#reveal): an act on a widget a collapsed section or the hidden Config tab keeps out of
+    # view first opens what hides it, as a user does - its header, its tab - so a spec acts on what a user can reach.
+    # Mutation: reveal returns the id without opening anything (the Driver then refuses: "is not shown").
+    it "opens a collapsed section by its header before acting on a row in it" do
+        ui = EmbraceUI.tables(PEOPLE)
+        shape = ui.shape("People")
+        section = -> { ui.find("config_#{shape.id}").as(CrymbleUI::TreeNode).expanded }
+        section.call.should be_false # the regime: one page, the configurator collapsed
+        before = ui.configurator_selected?(shape, "People", "City")
+        ui.select_field(shape, "People", "City")
+        section.call.should be_true
+        ui.configurator_selected?(shape, "People", "City").should eq(!before)
+    end
+
+    it "brings the Config tab forward before acting on a widget on it" do
+        ui = EmbraceUI.tables(PEOPLE)
+        shape = ui.shape("People")
+        ui.menu(:view_one_page) # off: the Config tab
+        active = -> { ui.find("shape_tabs_#{shape.id}").as(CrymbleUI::Tabs).active }
+        active.call.should eq(0) # the regime: the perspective in front
+        before = ui.configurator_selected?(shape, "People", "City")
+        ui.select_field(shape, "People", "City")
+        active.call.should eq(1)
+        ui.configurator_selected?(shape, "People", "City").should eq(!before)
+    end
+
+    # A read reveals nothing (crymble-ui's Driver: only an act changes or reveals what the screen shows): can_drop?
+    # answers for the screen as it is - a field the collapsed field list keeps hidden drags nothing - and opens nothing.
+    # Mutation: can_drop? reveals its ends (the list opens, and the answer is true).
+    it "answers can_drop? for the screen as it is, opening nothing" do
+        ui = EmbraceUI.tables(PEOPLE)
+        shape = ui.shape("People")
+        list = -> { ui.find("fieldlist_#{shape.id}").as(CrymbleUI::TreeNode).expanded }
+        list.call.should be_false # the regime: the field list collapsed
+        ui.ui.can_drop?(ui.fieldlist_field(shape, "People", "City"), onto: ui.rows_zone(shape)).should be_false
+        list.call.should be_false
+        ui.drag ui.fieldlist_field(shape, "People", "City"), onto: ui.rows_zone(shape) # an act reveals
+        list.call.should be_true
+    end
+
     it "refuses a grid cell once a field is in Rows - the grid no longer shows one record per row" do
         ui = EmbraceUI.tables(PEOPLE)
         shape = ui.shape("People")
@@ -173,4 +215,21 @@ describe EmbraceUI do
         shape.current_commit_index.should eq(tip)
         expect_raises(ArgumentError, /:back or :forward/) { ui.history shape, :up }
     end
+
+    it "reads a filter's boxes as the Filter section shows them, opening the section first" do
+        ui = EmbraceUI.tables(PEOPLE)
+        shape = ui.shape("People")
+        expect_raises(ArgumentError, /no filter on City; filters: none/) { ui.filter_boxes(shape, "City") }
+        ui.add_filter(shape, "City")
+        ui.click("filter_#{shape.id}") # closed again: the next read opens it
+        ui.filter_boxes(shape, "City").should eq([{"Enns (1)", true}, {"Graz (1)", true}, {"Linz (1)", true}, {"Wels (1)", true}])
+        ui.toggle_filter_value(shape, "City", "Linz")
+        ui.filter_boxes(shape, "City").should eq([{"Enns (1)", true}, {"Graz (1)", true}, {"Linz (1)", false}, {"Wels (1)", true}])
+        expect_raises(ArgumentError, /no filter on Name; filters: City/) { ui.filter_boxes(shape, "Name") }
+        ui.search_filter(shape, "City", "n")
+        ui.filter_boxes(shape, "City").should eq([{"Enns (1)", true}, {"Linz (1)", false}])
+        ui.toggle_filter_all(shape, "City") # ticks the values it lists
+        ui.filter_boxes(shape, "City").should eq([{"Enns (1)", true}, {"Linz (1)", true}])
+    end
 end
+

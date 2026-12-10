@@ -2,7 +2,7 @@ require "spec"
 require "../../spec/spec_helper"
 require "../../src/gui/shape"
 require "../../src/gui/dialogues"
-require "../../src/debug-helper"
+require "../support/table_helpers"
 require "../../src/constants"
 require "crymble-ui"
 
@@ -53,5 +53,23 @@ describe Dialogs::FactorOut do
     persistency.get_table_lid(target_field.not_nil!).should eq(target_table)
     # Duplicate values are deduplicated in the new table: Boston, Arizona -> 2.
     persistency.get_table(target_table.not_nil!).size.should eq(2)
+  end
+
+  # The class's contract, not a user's path: its Ok is greyed without a target, and Enter presses Ok.
+  it "accept without a target does nothing and stays open" do
+    persistency = Persistency::Default.new
+    hash = Hash(String, FieldLID | TableLID | RecordLID).new
+    help = TableReader(Persistency::Default, Persistency::Cell).new(persistency, hash)
+    help << <<-EOT
+        Persons
+        Person | City
+        Alan | Boston
+    EOT
+    called = false
+    dialog = Dialogs::FactorOut.new("Factoring out 'City'", persistency, persistency.context, hash["City"].as(FieldLID)) { |_, _| called = true }
+    dialog.ready?.should be_false
+    dialog.accept
+    dialog.open?.should be_true
+    called.should be_false
   end
 end

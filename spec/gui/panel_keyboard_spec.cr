@@ -1,3 +1,5 @@
+require "spec"
+require "../../spec/spec_helper"
 require "./support/embrace_ui"
 
 # The panel in front holds the keyboard (crymbleui's rule), as embrace uses it: a Shape's keyboard home is its grid;

@@ -1,0 +1,2932 @@
+---
+signature:
+  compiler: "1.22.2 (LLVM 22.1.3)"
+  release: true
+  cpu: "AMD Ryzen 7 2700 Eight-Core Processor"
+  glibc: "2.43"
+  library: "3bb3a30b74efe3de0737d3e4e3b5b3bc503a35f9"
+  seed: "fixed"
+  markers: "single"
+  monitor: "off"
+  environment: "a6e29346e18c5c68"
+  clock: "fixed"
+  counter: "callgrind 3.26.0, cpuid f9b7020f"
+  libraries: "0e4d922afb42409a"
+ceilings:
+  instructions_per_ms: 6500000
+  from: "crymble-ui's perf/calibration.yml 2026-11-05 (AMD Ryzen 7 2700, the budgets'
+    build; both repos' scenarios): the slowest default scenario per instruction with
+    the collector off, rebuild_top_down, ran 6.56 M Ir a ms (IPC 1.62) - rounded down
+    to 6.5 M, the worst IPC seen as margin (typical 8.1 M); the collector's own time
+    not in it"
+  scenarios:
+    embrace_cell_edit:
+      target: "cell edit"
+      ms: 60
+      per: "step"
+      source: "Wolfgang, 2026-11-05: a cell edit <= 60 ms (the edit, and the edit
+        back: 2 steps)"
+    embrace_cell_edit_unrelated:
+      target: "cell edit"
+      ms: 60
+      per: "step"
+      source: "Wolfgang, 2026-11-05: a cell edit <= 60 ms (the edit, and the edit
+        back: 2 steps) - the same edit, with 2 Shapes open on a table it does not
+        reach"
+    embrace_typing:
+      target: "keystroke"
+      ms: 1
+      per: "step"
+      source: "Wolfgang, 2026-11-05: a keystroke <= 1 ms (Enter, the typed characters
+        and Escape: 12 steps)"
+    embrace_hover:
+      target: "interactive frame"
+      ms: 2
+      per: "frame"
+      source: "Wolfgang, 2026-11-05: an interactive frame <= 2 ms"
+    embrace_scroll:
+      target: "wheel step"
+      ms: 2
+      per: "step"
+      source: "Wolfgang, 2026-11-05: a wheel step <= 2 ms (one notch a frame)"
+    branch_switch:
+      target: "branch switch"
+      ms: 30
+      per: "step"
+      source: "Wolfgang, 2026-11-05: a branch switch <= 30 ms (there and back: 2 steps)"
+    spawn_dup_model:
+      target: "none"
+      source: "Wolfgang, 2026-11-05: no target - model only (no frame), a Shape's
+        construction"
+    spawn_diff_model:
+      target: "none"
+      source: "Wolfgang, 2026-11-05: no target - model only (no frame), a Shape's
+        construction"
+    spawn_diff_model_500:
+      target: "none"
+      source: "Wolfgang, 2026-11-05: no target - model only (no frame), a Shape's
+        construction on 500 records"
+    spawn_diff_frame:
+      target: "interactive frame"
+      ms: 2
+      per: "frame"
+      source: "Wolfgang, 2026-11-05: an interactive frame <= 2 ms (a diff Shape spawned
+        and settled)"
+    cell_edit_model_1000:
+      target: "none"
+      source: "Wolfgang's option A, 2026-11-06 (a cell edit's model part as a scenario
+        pair); none decided for it - model only (no frame), as the spawn_*_model ones:
+        on 1000 rows, the base of cell_edit_model_4000"
+    cell_edit_model_4000:
+      target: "none"
+      source: "Wolfgang's option A, 2026-11-06 (a cell edit's model part as a scenario
+        pair); none decided for it - model only (no frame), as the spawn_*_model ones:
+        on 4000 rows, its claim that it does not grow with the table read against
+        cell_edit_model_1000 at each rebase (never gated; the spec row it replaces
+        allowed 5 %) - at its first rebase (2026-11-06) 10,842,438 against 10,579,667
+        Ir a cycle, x 1.025; one re-derive more would add ~3,000 rows x ~52 K Ir"
+scenarios:
+  embrace_cell_edit:
+    ledger.surfaces_created:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.surfaces_released:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.readbacks:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.readback_pixels:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.displays:
+      budget: 32
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.moves:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.move_pixels:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.draw_calls:
+      budget: 732
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.vertices:
+      budget: 3312
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.glyph_quads:
+      budget: 8
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.fill_px:
+      budget: 167636996
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.clear_px:
+      budget: 24077104
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.target_switches:
+      budget: 12
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.texture_switches:
+      budget: 484
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.blend_switches:
+      budget: 96
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.clip_changes:
+      budget: 40
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_widget_count:
+      budget: 8
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_layer_count:
+      budget: 32
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_composite_count:
+      budget: 480
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_viewport_cache_count:
+      budget: 96
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_layers_total:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_layers_occluded:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_layers_needing_render:
+      budget: 32
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_damage_paint_visits:
+      budget: 8
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_damage_diff_visits:
+      budget: 608
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_layer_recollect_count:
+      budget: 2
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_in_loop_recollect_count:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_full_recenter_count:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_blit_shift_count:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_realloc_count:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_realloc_kept_count:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_fitting_scroll_passes:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.whole_damage_passes:
+      budget: 4
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.layer_turns_not_whole:
+      budget: 220
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.shown_rect_calls:
+      budget: 1708
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frames:
+      budget: 16
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_unpaintable_skips:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_failures_noted:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.render_count:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.layout_count:
+      budget: 2
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.ancestry_walk_steps:
+      budget: 6092
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.measure_count:
+      budget: 186
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.absolute_bounds_count:
+      budget: 68920
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.mark_render_count:
+      budget: 1006
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.panel_walk_visits:
+      budget: 60
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.popup_walk_visits:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.state_sweep_visits:
+      budget: 11382
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.hit_order_sorts:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.duplicate_id_warnings:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.bind_stability_warnings:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.sibling_overlap_warnings:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.position_changes:
+      budget: 968
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.full_layouts:
+      budget: 1226
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.containment_warnings:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.layout_marks:
+      budget: 4494
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.cycle_walks:
+      budget: 228
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.detach_scan_steps:
+      budget: 1080
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    cpu.instructions:
+      budget: 156607285
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    cpu.gc_bytes:
+      budget: 16729522
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+  embrace_cell_edit_unrelated:
+    ledger.surfaces_created:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.surfaces_released:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.readbacks:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.readback_pixels:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.displays:
+      budget: 50
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.moves:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.move_pixels:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.draw_calls:
+      budget: 1946
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.vertices:
+      budget: 10992
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.glyph_quads:
+      budget: 332
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.fill_px:
+      budget: 263874522
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.clear_px:
+      budget: 25712708
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.target_switches:
+      budget: 18
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.texture_switches:
+      budget: 780
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.blend_switches:
+      budget: 160
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.clip_changes:
+      budget: 532
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_widget_count:
+      budget: 130
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_layer_count:
+      budget: 50
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_composite_count:
+      budget: 768
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_viewport_cache_count:
+      budget: 160
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_layers_total:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_layers_occluded:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_layers_needing_render:
+      budget: 50
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_damage_paint_visits:
+      budget: 130
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_damage_diff_visits:
+      budget: 926
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_layer_recollect_count:
+      budget: 2
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_in_loop_recollect_count:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_full_recenter_count:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_blit_shift_count:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_realloc_count:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_realloc_kept_count:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_fitting_scroll_passes:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.whole_damage_passes:
+      budget: 10
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.layer_turns_not_whole:
+      budget: 358
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.shown_rect_calls:
+      budget: 4202
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frames:
+      budget: 16
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_unpaintable_skips:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_failures_noted:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.render_count:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.layout_count:
+      budget: 2
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.ancestry_walk_steps:
+      budget: 12380
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.measure_count:
+      budget: 310
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.absolute_bounds_count:
+      budget: 146542
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.mark_render_count:
+      budget: 1602
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.panel_walk_visits:
+      budget: 100
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.popup_walk_visits:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.state_sweep_visits:
+      budget: 18354
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.hit_order_sorts:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.duplicate_id_warnings:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.bind_stability_warnings:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.sibling_overlap_warnings:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.position_changes:
+      budget: 1548
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.full_layouts:
+      budget: 1970
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.containment_warnings:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.layout_marks:
+      budget: 7250
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.cycle_walks:
+      budget: 368
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.detach_scan_steps:
+      budget: 1700
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    cpu.instructions:
+      budget: 265908452
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    cpu.gc_bytes:
+      budget: 27915404
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+  embrace_typing:
+    ledger.surfaces_created:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.surfaces_released:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.readbacks:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.readback_pixels:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.displays:
+      budget: 14
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.moves:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.move_pixels:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.draw_calls:
+      budget: 1738
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.vertices:
+      budget: 8238
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.glyph_quads:
+      budget: 79
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.fill_px:
+      budget: 397754153
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.clear_px:
+      budget: 54058552
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.target_switches:
+      budget: 26
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.texture_switches:
+      budget: 1152
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.blend_switches:
+      budget: 228
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.clip_changes:
+      budget: 80
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_widget_count:
+      budget: 14
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_layer_count:
+      budget: 14
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_composite_count:
+      budget: 1140
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_viewport_cache_count:
+      budget: 228
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_layers_total:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_layers_occluded:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_layers_needing_render:
+      budget: 14
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_damage_paint_visits:
+      budget: 14
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_damage_diff_visits:
+      budget: 866
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_layer_recollect_count:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_in_loop_recollect_count:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_full_recenter_count:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_blit_shift_count:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_realloc_count:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_realloc_kept_count:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_fitting_scroll_passes:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.whole_damage_passes:
+      budget: 2
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.layer_turns_not_whole:
+      budget: 530
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.shown_rect_calls:
+      budget: 3186
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frames:
+      budget: 38
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_unpaintable_skips:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_failures_noted:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.render_count:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.layout_count:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.ancestry_walk_steps:
+      budget: 9720
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.measure_count:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.absolute_bounds_count:
+      budget: 130842
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.mark_render_count:
+      budget: 1
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.panel_walk_visits:
+      budget: 114
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.popup_walk_visits:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.state_sweep_visits:
+      budget: 30894
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.hit_order_sorts:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.duplicate_id_warnings:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.bind_stability_warnings:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.sibling_overlap_warnings:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.position_changes:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.full_layouts:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.containment_warnings:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.layout_marks:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.cycle_walks:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.detach_scan_steps:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    cpu.instructions:
+      budget: 26174273
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    cpu.gc_bytes:
+      budget: 2234710
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+  embrace_hover:
+    ledger.surfaces_created:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.surfaces_released:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.readbacks:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.readback_pixels:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.displays:
+      budget: 4
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.moves:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.move_pixels:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.draw_calls:
+      budget: 962
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.vertices:
+      budget: 4314
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.glyph_quads:
+      budget: 7
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.fill_px:
+      budget: 230337491
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.clear_px:
+      budget: 30934400
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.target_switches:
+      budget: 8
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.texture_switches:
+      budget: 664
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.blend_switches:
+      budget: 132
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.clip_changes:
+      budget: 16
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_widget_count:
+      budget: 4
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_layer_count:
+      budget: 4
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_composite_count:
+      budget: 660
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_viewport_cache_count:
+      budget: 132
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_layers_total:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_layers_occluded:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_layers_needing_render:
+      budget: 4
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_damage_paint_visits:
+      budget: 4
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_damage_diff_visits:
+      budget: 4
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_layer_recollect_count:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_in_loop_recollect_count:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_full_recenter_count:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_blit_shift_count:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_realloc_count:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_realloc_kept_count:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_fitting_scroll_passes:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.whole_damage_passes:
+      budget: 4
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.layer_turns_not_whole:
+      budget: 304
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.shown_rect_calls:
+      budget: 1764
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frames:
+      budget: 22
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_unpaintable_skips:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_failures_noted:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.render_count:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.layout_count:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.ancestry_walk_steps:
+      budget: 5120
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.measure_count:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.absolute_bounds_count:
+      budget: 71006
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.mark_render_count:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.panel_walk_visits:
+      budget: 66
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.popup_walk_visits:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.state_sweep_visits:
+      budget: 17886
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.hit_order_sorts:
+      budget: 40
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.duplicate_id_warnings:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.bind_stability_warnings:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.sibling_overlap_warnings:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.position_changes:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.full_layouts:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.containment_warnings:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.layout_marks:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.cycle_walks:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.detach_scan_steps:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    cpu.instructions:
+      budget: 12913070
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    cpu.gc_bytes:
+      budget: 1191681
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+  embrace_scroll:
+    ledger.surfaces_created:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.surfaces_released:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.readbacks:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.readback_pixels:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.displays:
+      budget: 111
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.moves:
+      budget: 42
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.move_pixels:
+      budget: 13873472
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.draw_calls:
+      budget: 3760
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.vertices:
+      budget: 25118
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.glyph_quads:
+      budget: 1447
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.fill_px:
+      budget: 259672250
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.clear_px:
+      budget: 44070312
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.target_switches:
+      budget: 128
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.texture_switches:
+      budget: 796
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.blend_switches:
+      budget: 194
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.clip_changes:
+      budget: 1472
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_widget_count:
+      budget: 344
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_layer_count:
+      budget: 111
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_composite_count:
+      budget: 660
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_viewport_cache_count:
+      budget: 132
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_layers_total:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_layers_occluded:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_layers_needing_render:
+      budget: 111
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_damage_paint_visits:
+      budget: 344
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_damage_diff_visits:
+      budget: 2708
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_layer_recollect_count:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_in_loop_recollect_count:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_full_recenter_count:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_blit_shift_count:
+      budget: 22
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_realloc_count:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_realloc_kept_count:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_fitting_scroll_passes:
+      budget: 9
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.whole_damage_passes:
+      budget: 22
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.layer_turns_not_whole:
+      budget: 286
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.shown_rect_calls:
+      budget: 3191
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frames:
+      budget: 22
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_unpaintable_skips:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_failures_noted:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.render_count:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.layout_count:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.ancestry_walk_steps:
+      budget: 13724
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.measure_count:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.absolute_bounds_count:
+      budget: 157396
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.mark_render_count:
+      budget: 270
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.panel_walk_visits:
+      budget: 66
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.popup_walk_visits:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.state_sweep_visits:
+      budget: 18646
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.hit_order_sorts:
+      budget: 40
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.duplicate_id_warnings:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.bind_stability_warnings:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.sibling_overlap_warnings:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.position_changes:
+      budget: 858
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.full_layouts:
+      budget: 268
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.containment_warnings:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.layout_marks:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.cycle_walks:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.detach_scan_steps:
+      budget: 13384
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    cpu.instructions:
+      budget: 183396608
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    cpu.gc_bytes:
+      budget: 19193320
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+  branch_switch:
+    ledger.surfaces_created:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.surfaces_released:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.readbacks:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.readback_pixels:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.displays:
+      budget: 28
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.moves:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.move_pixels:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.draw_calls:
+      budget: 1274
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.vertices:
+      budget: 8994
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.glyph_quads:
+      budget: 483
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.fill_px:
+      budget: 42383742
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.clear_px:
+      budget: 7307324
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.target_switches:
+      budget: 12
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.texture_switches:
+      budget: 128
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.blend_switches:
+      budget: 24
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.clip_changes:
+      budget: 676
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_widget_count:
+      budget: 168
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_layer_count:
+      budget: 28
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_composite_count:
+      budget: 120
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_viewport_cache_count:
+      budget: 24
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_layers_total:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_layers_occluded:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_layers_needing_render:
+      budget: 28
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_damage_paint_visits:
+      budget: 168
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_damage_diff_visits:
+      budget: 452
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_layer_recollect_count:
+      budget: 2
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_in_loop_recollect_count:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_full_recenter_count:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_blit_shift_count:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_realloc_count:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_realloc_kept_count:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_fitting_scroll_passes:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.whole_damage_passes:
+      budget: 8
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.layer_turns_not_whole:
+      budget: 48
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.shown_rect_calls:
+      budget: 480
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frames:
+      budget: 4
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_unpaintable_skips:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_failures_noted:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.render_count:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.layout_count:
+      budget: 2
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.ancestry_walk_steps:
+      budget: 1932
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.measure_count:
+      budget: 186
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.absolute_bounds_count:
+      budget: 21048
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.mark_render_count:
+      budget: 800
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.panel_walk_visits:
+      budget: 24
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.popup_walk_visits:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.state_sweep_visits:
+      budget: 1528
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.hit_order_sorts:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.duplicate_id_warnings:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.bind_stability_warnings:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.sibling_overlap_warnings:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.position_changes:
+      budget: 774
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.full_layouts:
+      budget: 1032
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.containment_warnings:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.layout_marks:
+      budget: 4336
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.cycle_walks:
+      budget: 224
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.detach_scan_steps:
+      budget: 854
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    cpu.instructions:
+      budget: 231700455
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    cpu.gc_bytes:
+      budget: 33492969
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+  spawn_dup_model:
+    ledger.surfaces_created:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.surfaces_released:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.readbacks:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.readback_pixels:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.displays:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.moves:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.move_pixels:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.draw_calls:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.vertices:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.glyph_quads:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.fill_px:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.clear_px:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.target_switches:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.texture_switches:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.blend_switches:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.clip_changes:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_widget_count:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_layer_count:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_composite_count:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_viewport_cache_count:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_layers_total:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_layers_occluded:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_layers_needing_render:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_damage_paint_visits:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_damage_diff_visits:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_layer_recollect_count:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_in_loop_recollect_count:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_full_recenter_count:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_blit_shift_count:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_realloc_count:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_realloc_kept_count:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_fitting_scroll_passes:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.whole_damage_passes:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.layer_turns_not_whole:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.shown_rect_calls:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frames:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_unpaintable_skips:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_failures_noted:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.render_count:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.layout_count:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.ancestry_walk_steps:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.measure_count:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.absolute_bounds_count:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.mark_render_count:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.panel_walk_visits:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.popup_walk_visits:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.state_sweep_visits:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.hit_order_sorts:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.duplicate_id_warnings:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.bind_stability_warnings:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.sibling_overlap_warnings:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.position_changes:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.full_layouts:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.containment_warnings:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.layout_marks:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.cycle_walks:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.detach_scan_steps:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    cpu.instructions:
+      budget: 220535
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    cpu.gc_bytes:
+      budget: 32328
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+  spawn_diff_model:
+    ledger.surfaces_created:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.surfaces_released:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.readbacks:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.readback_pixels:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.displays:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.moves:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.move_pixels:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.draw_calls:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.vertices:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.glyph_quads:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.fill_px:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.clear_px:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.target_switches:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.texture_switches:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.blend_switches:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.clip_changes:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_widget_count:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_layer_count:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_composite_count:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_viewport_cache_count:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_layers_total:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_layers_occluded:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_layers_needing_render:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_damage_paint_visits:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_damage_diff_visits:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_layer_recollect_count:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_in_loop_recollect_count:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_full_recenter_count:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_blit_shift_count:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_realloc_count:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_realloc_kept_count:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_fitting_scroll_passes:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.whole_damage_passes:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.layer_turns_not_whole:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.shown_rect_calls:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frames:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_unpaintable_skips:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_failures_noted:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.render_count:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.layout_count:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.ancestry_walk_steps:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.measure_count:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.absolute_bounds_count:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.mark_render_count:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.panel_walk_visits:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.popup_walk_visits:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.state_sweep_visits:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.hit_order_sorts:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.duplicate_id_warnings:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.bind_stability_warnings:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.sibling_overlap_warnings:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.position_changes:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.full_layouts:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.containment_warnings:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.layout_marks:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.cycle_walks:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.detach_scan_steps:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    cpu.instructions:
+      budget: 1325956
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    cpu.gc_bytes:
+      budget: 186016
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+  spawn_diff_model_500:
+    ledger.surfaces_created:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.surfaces_released:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.readbacks:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.readback_pixels:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.displays:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.moves:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.move_pixels:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.draw_calls:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.vertices:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.glyph_quads:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.fill_px:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.clear_px:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.target_switches:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.texture_switches:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.blend_switches:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.clip_changes:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_widget_count:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_layer_count:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_composite_count:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_viewport_cache_count:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_layers_total:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_layers_occluded:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_layers_needing_render:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_damage_paint_visits:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_damage_diff_visits:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_layer_recollect_count:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_in_loop_recollect_count:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_full_recenter_count:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_blit_shift_count:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_realloc_count:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_realloc_kept_count:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_fitting_scroll_passes:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.whole_damage_passes:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.layer_turns_not_whole:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.shown_rect_calls:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frames:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_unpaintable_skips:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_failures_noted:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.render_count:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.layout_count:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.ancestry_walk_steps:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.measure_count:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.absolute_bounds_count:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.mark_render_count:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.panel_walk_visits:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.popup_walk_visits:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.state_sweep_visits:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.hit_order_sorts:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.duplicate_id_warnings:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.bind_stability_warnings:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.sibling_overlap_warnings:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.position_changes:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.full_layouts:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.containment_warnings:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.layout_marks:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.cycle_walks:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.detach_scan_steps:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    cpu.instructions:
+      budget: 28756686
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    cpu.gc_bytes:
+      budget: 3905823
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+  spawn_diff_frame:
+    ledger.surfaces_created:
+      budget: 9
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.surfaces_released:
+      budget: 9
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.readbacks:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.readback_pixels:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.displays:
+      budget: 25
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.moves:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.move_pixels:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.draw_calls:
+      budget: 297
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.vertices:
+      budget: 2765
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.glyph_quads:
+      budget: 243
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.fill_px:
+      budget: 23966342
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.clear_px:
+      budget: 13699433
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.target_switches:
+      budget: 22
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.texture_switches:
+      budget: 71
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.blend_switches:
+      budget: 12
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.clip_changes:
+      budget: 112
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_widget_count:
+      budget: 36
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_layer_count:
+      budget: 25
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_composite_count:
+      budget: 66
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_viewport_cache_count:
+      budget: 12
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_layers_total:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_layers_occluded:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_layers_needing_render:
+      budget: 25
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_damage_paint_visits:
+      budget: 36
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_damage_diff_visits:
+      budget: 175
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_layer_recollect_count:
+      budget: 2
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_in_loop_recollect_count:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_full_recenter_count:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_blit_shift_count:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_realloc_count:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_realloc_kept_count:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_fitting_scroll_passes:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.whole_damage_passes:
+      budget: 9
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.layer_turns_not_whole:
+      budget: 41
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.shown_rect_calls:
+      budget: 174
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frames:
+      budget: 4
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_unpaintable_skips:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_failures_noted:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.render_count:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.layout_count:
+      budget: 2
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.ancestry_walk_steps:
+      budget: 807
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.measure_count:
+      budget: 96
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.absolute_bounds_count:
+      budget: 9722
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.mark_render_count:
+      budget: 111
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.panel_walk_visits:
+      budget: 15
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.popup_walk_visits:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.state_sweep_visits:
+      budget: 572
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.hit_order_sorts:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.duplicate_id_warnings:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.bind_stability_warnings:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.sibling_overlap_warnings:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.position_changes:
+      budget: 76
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.full_layouts:
+      budget: 190
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.containment_warnings:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.layout_marks:
+      budget: 2353
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.cycle_walks:
+      budget: 115
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.detach_scan_steps:
+      budget: 102
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    cpu.instructions:
+      budget: 16224653
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    cpu.gc_bytes:
+      budget: 2293380
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+  cell_edit_model_1000:
+    ledger.surfaces_created:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.surfaces_released:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.readbacks:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.readback_pixels:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.displays:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.moves:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.move_pixels:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.draw_calls:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.vertices:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.glyph_quads:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.fill_px:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.clear_px:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.target_switches:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.texture_switches:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.blend_switches:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.clip_changes:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_widget_count:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_layer_count:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_composite_count:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_viewport_cache_count:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_layers_total:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_layers_occluded:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_layers_needing_render:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_damage_paint_visits:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_damage_diff_visits:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_layer_recollect_count:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_in_loop_recollect_count:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_full_recenter_count:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_blit_shift_count:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_realloc_count:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_realloc_kept_count:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_fitting_scroll_passes:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.whole_damage_passes:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.layer_turns_not_whole:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.shown_rect_calls:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frames:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_unpaintable_skips:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_failures_noted:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.render_count:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.layout_count:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.ancestry_walk_steps:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.measure_count:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.absolute_bounds_count:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.mark_render_count:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.panel_walk_visits:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.popup_walk_visits:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.state_sweep_visits:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.hit_order_sorts:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.duplicate_id_warnings:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.bind_stability_warnings:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.sibling_overlap_warnings:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.position_changes:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.full_layouts:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.containment_warnings:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.layout_marks:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.cycle_walks:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.detach_scan_steps:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    cpu.instructions:
+      budget: 9930555
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    cpu.gc_bytes:
+      budget: 965456
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+  cell_edit_model_4000:
+    ledger.surfaces_created:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.surfaces_released:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.readbacks:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.readback_pixels:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.displays:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.moves:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.move_pixels:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.draw_calls:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.vertices:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.glyph_quads:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.fill_px:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.clear_px:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.target_switches:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.texture_switches:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.blend_switches:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    ledger.clip_changes:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_widget_count:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_layer_count:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_composite_count:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_viewport_cache_count:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_layers_total:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_layers_occluded:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_layers_needing_render:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_damage_paint_visits:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_damage_diff_visits:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_layer_recollect_count:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_in_loop_recollect_count:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_full_recenter_count:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_blit_shift_count:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_realloc_count:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_realloc_kept_count:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_fitting_scroll_passes:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.whole_damage_passes:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.layer_turns_not_whole:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.shown_rect_calls:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frames:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_unpaintable_skips:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.layer.frame_failures_noted:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.render_count:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.layout_count:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.ancestry_walk_steps:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.measure_count:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.absolute_bounds_count:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.mark_render_count:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.panel_walk_visits:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.popup_walk_visits:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.state_sweep_visits:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.hit_order_sorts:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.duplicate_id_warnings:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.bind_stability_warnings:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.sibling_overlap_warnings:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.position_changes:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.full_layouts:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.containment_warnings:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.layout_marks:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.cycle_walks:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    renderer.widget.detach_scan_steps:
+      budget: 0
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    cpu.instructions:
+      budget: 10177854
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"
+    cpu.gc_bytes:
+      budget: 965456
+      tolerance: 0
+      from: "2 runs, 2026-12-10, c5157cb5"

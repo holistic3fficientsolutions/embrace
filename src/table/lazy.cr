@@ -34,6 +34,19 @@ abstract class Table::Lazy::Base(T) < Table::Base(T) # T shall be later String?|
     protected abstract def map_hyperplane(dimension : Int32, index : Index) : {Table::Lazy::Base(T),Int32,Index}|Nil
 
     abstract def version : Int32 # gets incremented for every #set; this is the trigger for updating caches
+    # THE TOKENS' CONTRACT. `version` moves whenever anything the table serves may have changed; `structure_version`
+    # whenever its frame may have (its rows, columns and what they mean) - a structure move moves the version too.
+    # `changed_columns_since(seen)`, `seen` a {version, structure_version} pair read earlier, names the root user
+    # columns whose values may have changed since, and only if the frame held since then - the callee checks
+    # `seen[1]` itself; nil means it cannot say, or the frame moved: the caller re-derives. Reading any of the three
+    # decides, never re-derives. The base: its version is its frame, and it cannot say (every table that answers
+    # more overrides both: the VirtualTable, Filter::Filtered, Raw::Reduced over rows, the Fieldlist).
+    def structure_version : Int32
+        version
+    end
+    def changed_columns_since(seen : {Int32, Int32}) : Set(Int32)?
+        nil
+    end
     private abstract def update # the update mechanism, should be called at the beginning in every method that gets/sets some data
     protected abstract def multiassign_begin # typically passed on to parent; root keeps track of multiassign_begin
     protected abstract def multiassign_end
@@ -62,6 +75,11 @@ abstract class Table::Lazy::Base(T) < Table::Base(T) # T shall be later String?|
     end
     def hyperplane_add(dimension : Int32, index=Index.new(size.size, -1), **args) : Index # append hyperplane globally (with nil values); need not necessarily show up in "self" table; must be overridden by root tables
         # we need "args" to be able to pass optional args in same cases (e.g. field names, field type)
+        # THE CLUSTER CONTRACT: a table handed `clusters:` (column => value, in its own frame) assigns them to the new
+        # record - a root at its new row (Memory, the VirtualTable), Raw::Indexed its own column as a position, a
+        # Filter::Filtered by its parent (the same columns). This generic path would pass column keys down in a frame
+        # that is not its parent's (a slice, a permutation, a reduction): it is never handed any.
+        assert(args[:clusters]?.nil?)
         res = map_hyperplane(dimension, index).not_nil!
         res[0].hyperplane_add(res[1], res[2], **args)
         # be aware: hyperplane_add does not make an automatic move of the hyperplane to the proper position (indicated by "index")
@@ -117,5 +135,28 @@ abstract class Table::Lazy::Base(T) < Table::Base(T) # T shall be later String?|
     end
     private def dimindex2index(dimension : Int32, dimindex : Int32)
         (0...size.size).map_with_index {|_,i| i==dimension ? dimindex : 0}
+    end
+end
+
+# A table over an upstream table - every table but a root (a Memory, the VirtualTable). What it does not answer itself
+# is its upstream's: its version (it serves nothing its upstream could not change), the multiassign it opens and
+# closes, and whether one is open (only the root counts). A table that answers one of them otherwise overrides it.
+module Table::Lazy::Wrapper(T)
+    private abstract def upstream : Table::Lazy::Base(T)
+
+    def version : Int32
+        upstream.version
+    end
+    private def update # nothing derived
+    end
+    protected def multiassign_begin
+        update if !is_multiassign? # sort of flushing the cache
+        upstream.multiassign_begin
+    end
+    protected def multiassign_end : Index?
+        upstream.multiassign_end
+    end
+    protected def is_multiassign? : Bool
+        upstream.is_multiassign?
     end
 end

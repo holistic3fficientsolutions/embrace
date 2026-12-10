@@ -3,57 +3,31 @@
 
 require "./global"
 require "./table/raw"
-require "./debug-helper"
 require "./permutation"
-require "./table/pivot" # for Table::Lazy::Pivot::Classes
+require "./table/pivot" # for Table::Lazy::Pivot::Classes and FieldlistColumns
 
-# overview of the different column meanings
-#
-# gui/fieldlist.cr; uses internal types (i.e. independent of Hierarchic) and does not need column_index
-# enum GUI::Widget::FieldlistConstants::ColumnIndices
-#     Rank            # -> Int64
-#     Class           # -> RowClass
-#     Level           # -> Int64
-#     SortAscending   # -> Bool
-#     Name            # -> String
-# end
-#
-# pivot.cr
-# enum Table::Lazy::Pivot::FieldlistColumns
-#     Rank            # TODO(fieldlist): calculated level; couples this enum to Indexed usage
-#     Column          # index
-#     PivotClass
-#     Level
-#     IsRowColSortAsc
-# end
-#
-# fieldlist.cr; inline with pivot.cr; needs template parameters to include Int64, Bool and String
-# enum Table::Lazy::Fieldlist::ColumnIndices # TODO(fieldlist): not used yet
-#     Rank                    # (by Indexed) -> Int64
-#     Column                  # -> Int64; internally column_id, but will be replaced by column_index externally
-#     Class                   # -> Int64, has to be a .value'ed enum by using class
-#     Level                   # -> Int64
-#     SortAscending           # -> Bool
-#     Name                    # (by Derived) -> String
-#     InternalColumnIndex     # (by Derived) -> will be mapped to Column for outside, as noted above
-# end
+# Its columns as it shows them are Table::Lazy::Pivot::FieldlistColumns (what a pivot reads and the GUI's field list
+# edits); ColumnIndices are those of its own table, the memory (Rank..SortAscending, Column a stable column id)
+# and what it derives from its parent (Name, InternalColumnIndex) - #create_table reduces them to the shown ones.
 
 # T is template type of fieldlist itself (i.e. Int64|Bool|String)
 # U is template type of @parent, i.e. user data VirtualTable
 class Table::Lazy::Fieldlist(T,U) < Table::Lazy::Raw::Base(T)
-    enum ColumnIndices
+    include Table::Lazy::Wrapper(T)
+    private def upstream : Table::Lazy::Base(T); @table; end # its data and multiassign are its user table's; its version and update are its own
+    private enum ColumnIndices
         Rank                    # (by Indexed) -> Int64
-        Column                  # -> Int64; internally column_id, but will be replaced by column_index externally
+        Column                  # -> Int64: the stable column id of the field the row arranges (#column_id); the public view shows its position (InternalColumnIndex) here
         Class                   # -> Int64, has to be a .value'ed enum by using class
         Level                   # -> Int64
         SortAscending           # -> Bool
         LastMemory = SortAscending
         Name                    # (by Derived) -> String
-        InternalColumnIndex     # (by Derived) -> will be mapped to Column for outside, as noted above
+        InternalColumnIndex     # (by Derived) -> Int64: that column's position in the parent now - the public view's Column
         LastDerived = InternalColumnIndex
     end
-    @version : Int32? = nil
-    @last_parent_version : Int32? = nil
+    @synced : Int32? = nil # the structure token its fields were last re-synced on
+    @named : Int32? = nil # its parent's structure token its names were last read on
     getter table_memory : Table::Lazy::Raw::Memory(T)
     @table_internal : Table::Lazy::Raw::Base(T) # indexed, needed for assignment to Rank
     @table : Table::Lazy::Raw::Base(T) # for user
@@ -88,7 +62,7 @@ class Table::Lazy::Fieldlist(T,U) < Table::Lazy::Raw::Base(T)
     def normalize!
         update
         @table_internal.size[0].times do |row_i|
-            ci = @table[[row_i, ColumnIndices::Column.value]].as(Int64).to_i32
+            ci = @table[[row_i, Table::Lazy::Pivot::FieldlistColumns::Column.value]].as(Int64).to_i32
             is_rank = @parent.hyperplane_is_rank(1, [0,ci])
             class_value = (is_rank ? Table::Lazy::Pivot::Classes::Row.value : Table::Lazy::Pivot::Classes::Aggregate.value)
             @table_internal[[row_i, ColumnIndices::Class.value]] = class_value.to_i64
@@ -97,30 +71,26 @@ class Table::Lazy::Fieldlist(T,U) < Table::Lazy::Raw::Base(T)
         end
     end
     def mirror_horizontal_header!
-        update
-        @table_internal.size[0].times do |row_i|
-            if @table_internal[[row_i, ColumnIndices::Class.value]] == Table::Lazy::Pivot::Classes::Column.value
-                @table_internal[[row_i, ColumnIndices::SortAscending.value]] = !@table_internal[[row_i, ColumnIndices::SortAscending.value]]
-            end
-        end
-        arr = (0...@table_internal.size[0]).select do |row_i|
-            @table_internal[[row_i, ColumnIndices::Class.value]] == Table::Lazy::Pivot::Classes::Row.value
-        end
-        fieldlist_from_a2([arr.reverse], false)
+        mirror_header!(Table::Lazy::Pivot::Classes::Column, Table::Lazy::Pivot::Classes::Row)
     end
     def mirror_horizontal_aggregate!
         update
         fieldlist_from_a2(agg_to_a2.map(&.reverse), true)
     end
     def mirror_vertical_header!
+        mirror_header!(Table::Lazy::Pivot::Classes::Row, Table::Lazy::Pivot::Classes::Column)
+    end
+    # A mirror across one axis: the headers of class `flipped` turn their sort order, those of class `reversed`
+    # are listed in reverse.
+    private def mirror_header!(flipped : Table::Lazy::Pivot::Classes, reversed : Table::Lazy::Pivot::Classes) : Nil
         update
         @table_internal.size[0].times do |row_i|
-            if @table_internal[[row_i, ColumnIndices::Class.value]] == Table::Lazy::Pivot::Classes::Row.value
+            if @table_internal[[row_i, ColumnIndices::Class.value]] == flipped.value
                 @table_internal[[row_i, ColumnIndices::SortAscending.value]] = !@table_internal[[row_i, ColumnIndices::SortAscending.value]]
             end
         end
         arr = (0...@table_internal.size[0]).select do |row_i|
-            @table_internal[[row_i, ColumnIndices::Class.value]] == Table::Lazy::Pivot::Classes::Column.value
+            @table_internal[[row_i, ColumnIndices::Class.value]] == reversed.value
         end
         fieldlist_from_a2([arr.reverse], false)
     end
@@ -184,9 +154,24 @@ class Table::Lazy::Fieldlist(T,U) < Table::Lazy::Raw::Base(T)
         update
         @parent.version + @table_internal.version
     end
+    # Its cells are the arrangement - derived from its own memory (a drag, a sort) and its parent's columns, never
+    # from the parent's values: its frame is its parent's frame and its memory's content, and no column of the
+    # parent's ever changes in it.
+    def structure_version : Int32
+        update
+        @parent.structure_version + @table_internal.version
+    end
+    def changed_columns_since(seen : {Int32, Int32}) : Set(Int32)?
+        seen[1] == structure_version ? Set(Int32).new : nil
+    end
+    # Instrumentation: how many times this field list re-synced its fields with its parent's columns (O(#fields)) -
+    # a spec's probe; on every structure move.
+    getter structure_builds = 0
     private def update # the update mechanism, should be called at the beginning in every method that gets/sets some data
-        version = @parent.version + @table_internal.version
-        if !is_multiassign? && (@version != version)
+        parent_structure = @parent.structure_version
+        structure = parent_structure + @table_internal.version
+        if !is_multiassign? && (@synced != structure)
+            @structure_builds += 1
             parent_columnids = @parent.hyperplane_get_ids(0)
             id2i = parent_columnids.map_with_index {|el,i| {el,i}}.to_h
             own_columnids = @table_internal.size[0].times.map {|ri| @table_internal[[ri,ColumnIndices::Column.value]].as(Int64).to_i32}.to_set
@@ -210,17 +195,17 @@ class Table::Lazy::Fieldlist(T,U) < Table::Lazy::Raw::Base(T)
             end
             # third, enforce "no left gaps" for aggregate levels (below) so a plain move behaves like the transpose
             densify_aggregate_levels!
-            @version = version
+            @synced = structure
         end
         # The Name column is derived from @parent's field names, but the inner
         # Derived table is keyed to @table_internal only. A rename in @parent
         # (Names meta-field write) never touches @table_internal, so without this
         # the names would stay stale until the next fieldlist memory write (a
-        # drag/sort). Rebuilding the view whenever @parent changes resets the
-        # Derived cache so the names re-derive. O(#fields), only on parent change.
-        if !is_multiassign? && (@last_parent_version != @parent.version)
+        # drag/sort). Rebuilding the view whenever @parent's frame moves (a rename is
+        # metadata) resets the Derived cache so the names re-derive. O(#fields).
+        if !is_multiassign? && (@named != parent_structure)
             @table = create_table
-            @last_parent_version = @parent.version
+            @named = parent_structure
         end
     end
     private def create_table : Table::Lazy::Raw::Base(T)
@@ -248,7 +233,7 @@ class Table::Lazy::Fieldlist(T,U) < Table::Lazy::Raw::Base(T)
             end
             combined
         end)
-        Table::Lazy::Raw::Reduced(T).new(all, 1, [
+        Table::Lazy::Raw::Reduced(T).new(all, 1, [ # in Table::Lazy::Pivot::FieldlistColumns' order
             ColumnIndices::Rank,
             ColumnIndices::InternalColumnIndex,
             ColumnIndices::Class,
@@ -316,15 +301,5 @@ class Table::Lazy::Fieldlist(T,U) < Table::Lazy::Raw::Base(T)
             j -= 1 if i < j # forward move, with strict "move_before" Permutation semantics (vs. VT has "move_instead" semantics); see booklet 16.6.2024
             @table_internal[[i,ColumnIndices::Rank.value]] = (j+0).to_i64 # VT rank always starts with 1, but Raw::Indexed with 0
         end
-    end
-    protected def multiassign_begin # typically passed on to parent; root keeps track of multiassign_begin
-        update if !is_multiassign? # sort of flushing the cache
-        @table.multiassign_begin
-    end
-    protected def multiassign_end
-        @table.multiassign_end
-    end
-    protected def is_multiassign? : Bool # if multiassign is active, #update should not be called (for all non-root tables)
-        @table.is_multiassign?
     end
 end

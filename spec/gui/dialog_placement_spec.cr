@@ -1,3 +1,5 @@
+require "spec"
+require "../../spec/spec_helper"
 require "./support/embrace_ui"
 
 # Where a dialog opens: every dialog - a question, Factor out, its Add table, the file browser - opens one step

@@ -40,6 +40,10 @@ end
 class VHTreeLayout < CrymbleUI::DecoratedContainer
   SPACE_H    =   5.0 # horizontal gap between columns (in row-height multiples)
   LINE_WIDTH =   3.0
+  # Each row is measured unbounded on both axes: the natural size is the answer to an unbounded ask; a bounded ask
+  # may answer the bound (a row holds an Expanded name, which fills what it is given), and the next column would
+  # then leave the panel. Unbounded height changes nothing for a one-line row.
+  NATURAL = CrymbleUI::BoxConstraints.new
   # Theme-aware colors (read from JSON via extensible color hash)
   def self.line_color;     CrymbleUI::Theme.current["vhtree.line"]; end
   def self.unselected_bg;  CrymbleUI::Theme.current["vhtree.unselected_bg"]; end
@@ -50,7 +54,15 @@ class VHTreeLayout < CrymbleUI::DecoratedContainer
   # Metadata per child: {node, level, is_selected, is_table}
   @node_infos = Array({Interface::GUI::VHTreeAdapter, Int32, Bool, Bool}).new
   @node_positions = Hash(Interface::GUI::VHTreeAdapter, CrymbleUI::Vec2).new
+  # The row size its last layout laid the rows out at (what draw_foreground draws the lines by) - written by the
+  # layout, from the plan its measure kept; a measure writes nothing (side-effect-free)
   @row_size = CrymbleUI::Size.new(0.0, 0.0)
+
+  # Its plan: its size and the uniform row size, ONE computation kept under its plan_key (the constraints, its
+  # revision, the zoom and the font)
+  private record VhPlan, size : CrymbleUI::Size, row_size : CrymbleUI::Size
+
+  kept_plans vh_plans : VhPlan
 
   def initialize(id : String? = nil)
     super(id: id, padding: 0.0, spacing: 0.0)
@@ -63,22 +75,23 @@ class VHTreeLayout < CrymbleUI::DecoratedContainer
   end
 
   # Compute uniform row size from children, then 2D bounding box
-  def measure(constraints : CrymbleUI::BoxConstraints) : CrymbleUI::Size
-    return CrymbleUI::Size.new(0.0, 0.0) if @children.empty?
+  def perform_measure(constraints : CrymbleUI::BoxConstraints) : CrymbleUI::Size
+    @vh_plans.fetch(plan_key(constraints)) { vh_plan(constraints) }.size
+  end
 
-    # Measure all children to find uniform row size (max width, max height)
+  private def vh_plan(constraints : CrymbleUI::BoxConstraints) : VhPlan
+    return VhPlan.new(CrymbleUI::Size.new(0.0, 0.0), CrymbleUI::Size.new(0.0, 0.0)) if @children.empty?
+
+    # Uniform row size = the widest row's natural size (max width, max height)
     max_w = 0.0
     max_h = 0.0
     @children.each do |child|
-      child_size = child.measure(CrymbleUI::BoxConstraints.new(
-        min_width: 0.0, max_width: constraints.max_width,
-        min_height: 0.0, max_height: constraints.max_height
-      ))
+      child_size = child.measure(NATURAL)
       max_w = Math.max(max_w, child_size.width)
       max_h = Math.max(max_h, child_size.height)
     end
     # Ceil to integer to ensure row positions are integers — prevents sub-pixel seams
-    @row_size = CrymbleUI::Size.new(max_w.ceil, max_h.ceil)
+    row_size = CrymbleUI::Size.new(max_w.ceil, max_h.ceil)
     row_height = max_h.ceil
 
     # Compute 2D extent using halflevel algorithm
@@ -94,15 +107,16 @@ class VHTreeLayout < CrymbleUI::DecoratedContainer
     end
 
     max_rows = halflevel2y.values.max? || 1
-    total_width = (@row_size.width + SPACE_H * row_height) * (max_halflevel + 1) - SPACE_H * row_height
+    total_width = (row_size.width + SPACE_H * row_height) * (max_halflevel + 1) - SPACE_H * row_height
     total_height = max_rows * row_height
 
-    constraints.constrain(CrymbleUI::Size.new(total_width, total_height))
+    VhPlan.new(constraints.constrain(CrymbleUI::Size.new(total_width, total_height)), row_size)
   end
 
   # Position each child at computed {x, y}
   def perform_layout(constraints : CrymbleUI::BoxConstraints, position : CrymbleUI::Vec2)
     size = measure(constraints)
+    @row_size = @vh_plans.for_layout(plan_key(constraints)).row_size
     @bounds = CrymbleUI::Rect.new(position.x, position.y, size.width, size.height)
     @node_positions.clear
 

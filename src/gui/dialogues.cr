@@ -24,6 +24,13 @@ module Hosted
     abstract def close : Nil
 end
 
+# A dialog with an Ok: Ok - and Enter, which presses Ok - accepts it; Cancel closes it.
+module WithOk
+    include Hosted
+
+    abstract def accept : Nil
+end
+
 # Base for embrace's own dialogs - provides common state
 abstract class Base
     include Hosted
@@ -51,28 +58,10 @@ end
 
 # (About is rendered inline in embrace.cr)
 
-class ImportantInformer < Base
-    getter content : String
-    @block : Proc(Nil)?
-
-    def initialize(@content : String)
-        super("Information", "informer_#{object_id}")
-        @block = nil
-    end
-
-    def initialize(@content : String, &@block : ->)
-        super("Information", "informer_#{object_id}")
-    end
-
-    def accept
-        @block.try(&.call)
-        close
-    end
-end
-
 # A question: its title asks, Ok runs the block. Never modal - several can be open, and a user can leave one open to
 # look something up. Its id is its text, so the same question asked again is the one already open.
 class Decider < Base
+    include WithOk
     getter block : Proc(Nil)
 
     def initialize(title : String, &@block : ->)
@@ -80,43 +69,33 @@ class Decider < Base
     end
 
     # Closed first: an action that asks again, or fails, leaves no stale question behind.
-    def accept
+    def accept : Nil
         close
         @block.call
     end
 end
 
+# A name asked for: Ok hands it to the block. A rename prefills the old name - the field starts with it, and the
+# dialog shows it above the field.
 class Creator < Base
+    include WithOk
     getter block : Proc(String, Nil)
-    getter name = CrymbleUI::Source(String).new("")
+    getter prefill : String?
+    getter name : CrymbleUI::Source(String)
 
-    def initialize(title : String, &@block : String ->)
+    def initialize(title : String, *, @prefill : String? = nil, &@block : String ->)
         super(title, "creator_#{object_id}")
+        @name = CrymbleUI::Source(String).new(@prefill || "")
     end
 
-    def accept
+    def accept : Nil
         @block.call(@name.get)
         close
     end
 end
 
-class Renamer < Base
-    getter block : Proc(String, Nil)
-    getter name_old : String
-    getter name_new : CrymbleUI::Source(String)
-
-    def initialize(title : String, @name_old : String, &@block : String ->)
-        super(title, "renamer_#{object_id}")
-        @name_new = CrymbleUI::Source(String).new(@name_old)
-    end
-
-    def accept
-        @block.call(@name_new.get)
-        close
-    end
-end
-
 class AddField < Base
+    include WithOk
     getter block : Proc(String, Persistency::FieldLID?, Nil)
     getter name = CrymbleUI::Source(String).new("")
     property ref_table_lid : Persistency::TableLID? = nil
@@ -129,7 +108,7 @@ class AddField < Base
         super(title, "addfield_#{object_id}")
     end
 
-    def accept
+    def accept : Nil
         @persistency.with_context(@context) do
             @block.call(@name.get, @ref_field_lid)
         end
@@ -138,6 +117,7 @@ class AddField < Base
 end
 
 class ImportTable < Base
+    include WithOk
     getter block : Proc(String, String, Nil)
     getter wildcard : String
     getter tablename = CrymbleUI::Source(String).new("(new table)")
@@ -147,13 +127,14 @@ class ImportTable < Base
         super(title, "importtable_#{object_id}")
     end
 
-    def accept
+    def accept : Nil
         @block.call(@filename.get, @tablename.get)
         close
     end
 end
 
 class FactorOut < Base
+    include WithOk
     getter block : Proc(Persistency::TableLID, Persistency::FieldLID, Nil)
     getter persistency : Persistency::Default
     getter context : Persistency::Context
@@ -181,17 +162,29 @@ class FactorOut < Base
         end
     end
 
+    # Its Ok is greyed unless ready.
     def ready? : Bool
-        !@table_picker.lid.nil? && !@field_picker.lid.nil?
+        !target.nil?
     end
 
-    def accept
-        if (table_lid = @table_picker.lid) && (field_lid = @field_picker.lid)
+    # Without a target nothing happens and the dialog stays open, as its greyed Ok. Reached only when a pick is lost
+    # after the build that enabled Ok, before the press (click or Enter): every act that can lose one requests a
+    # rebuild that holds input back, but a cell write does not (request_rebuild(blocks_input: false)), and that no
+    # such write can lose a pick is not proven (a Shape showing a meta table's records) - so this is no raise.
+    def accept : Nil
+        if picked = target
             @persistency.with_context(@context) do
-                @block.call(table_lid, field_lid)
+                @block.call(*picked)
             end
+            close
         end
-        close
+    end
+
+    # The picked target table and field, or nil while either is missing.
+    private def target : {Persistency::TableLID, Persistency::FieldLID}?
+        if (table_lid = @table_picker.lid) && (field_lid = @field_picker.lid)
+            {table_lid, field_lid}
+        end
     end
 end
 

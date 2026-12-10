@@ -62,6 +62,9 @@ async function saveAs(typed) {
   await click(80, 110); // Save file as...
   await type(typed);
   await press('Enter');
+  // a typed path only moves the dialog to its folder, the name in the field - the next Enter saves (crymble-ui's
+  // FileDialog#enter_typed)
+  if (typed.includes('/')) await press('Enter');
 }
 
 // --- boots, says what it is --------------------------------------------------------------------------------------
@@ -85,6 +88,42 @@ check('the page names Ctrl+Tab and Embrace\'s Ctrl+W as kept by the browser', no
 // --- an edit sticks: saved and read back, against the untouched demo saved first -------------------------------
 await saveAs('/home/user/demo'); // from the folder Embrace started in, /
 const demo = await saved('demo.embrace');
+
+// --- a reference cell: Enter opens its list, a pick sticks ------------------------------------------------------
+// (The list is built from a copy of the cell - the step a wrong layout number once broke, the tab crashing.) Against
+// the untouched demo, exactly one stored value must change: the cell's reference, from Alan's record to Amanita's
+// (the next in the list) - a file stores its values as x: {field: {record: {commit: value}}}.
+const pick = await Promise.race([
+  (async () => {
+    await click(245, 400); // Allocations, record 1, field c2: a reference to a person (Alan)
+    await press('Enter');
+    await press('ArrowDown');
+    await press('Enter');
+    await saveAs('picked');
+    return { text: await saved('picked.embrace') };
+  })(),
+  new Promise((done) => setTimeout(() => done({ stuck: 'no save within 30 s' }), 30000)),
+]).catch((e) => ({ stuck: `the page failed: ${e.message}` }));
+const leaves = (json) => Object.entries(json).flatMap(([field, records]) =>
+  Object.entries(records).flatMap(([record, commits]) =>
+    Object.entries(commits).map(([commit, value]) => [`${field}/${record}/${commit}`, value])));
+// the names a record carries: any string stored for it, in any field
+const names = (json, record) => leaves(json).filter(([path, v]) => path.split('/')[1] === `${record}` && typeof v === 'string').map(([, v]) => v);
+let detail = pick.stuck ?? 'a save did not arrive', ok = false;
+if (pick.text && demo) {
+  const before = JSON.parse(demo).x, after = JSON.parse(pick.text).x;
+  const old = new Map(leaves(before)), cur = new Map(leaves(after));
+  const diff = [...new Set([...old.keys(), ...cur.keys()])].filter((path) => old.get(path) !== cur.get(path));
+  const path = diff[0], was = old.get(path), now = cur.get(path);
+  ok = diff.length === 1 && names(before, was).includes('Alan') && names(after, now).includes('Amanita');
+  detail = `${diff.length} stored value(s) changed: ${path} ${was} (${names(before, was)}) -> ${now} (${names(after, now)})`;
+}
+check('Enter on a reference cell opens its list; a pick changes that one reference', ok, detail);
+if (pick.stuck) { // the page no longer answers: nothing after this can run
+  console.log(`smoke: ${failures.length} of ${checks} checks failed (stopped: ${pick.stuck})`);
+  process.exit(1);
+}
+
 await page.mouse.dblclick(...at(553, 400)); // Allocations, record 1, field c5 (100 before)
 await settle();
 await press('Control+a');

@@ -107,7 +107,11 @@ The `@meta_version` counter in `Backend` increments on every meta-field write an
 whenever a commit is opened (the commit graph is metadata), separately from
 `@version` which increments on every write. This distinction lets the GUI know when
 structure (not just data) has changed: the field tree and the table and field pickers
-key on it, so a cell edit does not rebuild them.
+key on it, so a cell edit does not rebuild them. Each value write is also kept in the
+store's **write log** (its version, cell and commit; the last 4096): a table that read
+the store earlier asks which cells moved since, and patches them instead of re-deriving.
+Every other move of `@version` - a metadata write, a commit opened, a rollback, a load - raises
+the log's floor, below which the store cannot say, and such a table re-derives.
 
 ## Ordering via Linked Lists
 

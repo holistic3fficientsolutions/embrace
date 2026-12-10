@@ -1,7 +1,7 @@
 require "spec"
 require "../../spec/spec_helper"
 require "../../src/gui/shape"
-require "../../src/debug-helper"
+require "../support/table_helpers"
 require "../../src/constants"
 
 include Persistency
@@ -165,8 +165,8 @@ describe "ShapeState#spawn_diff_shape" do
         context = persistency.context.clone
         parent_shape = ShapeState.new("Sales", persistency, context, table_lid)
         diff = parent_shape.spawn_diff_shape.not_nil!
-        diff.readonly?.should be_true
-        parent_shape.readonly?.should be_false
+        diff.context.read_only_reason.should eq(ShapeState::READ_ONLY)
+        parent_shape.context.read_only_reason.should be_nil
     end
 
     it "returns nil when there is no open commit" do

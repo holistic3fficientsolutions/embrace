@@ -1,8 +1,10 @@
+require "spec"
+require "../../spec/spec_helper"
 require "./support/embrace_ui"
 
 # MOVING A CELL WITH Ctrl+X / Ctrl+V. The cut marks a cell; a paste moves it - the same move as a drag.
-# The cut is valid only while nothing changed that could move cells: any change of the data or of the
-# Shape's perspective ends it, and so do the first thing typed or pasted into another cell (its editor, or
+# The cut is valid only while nothing changed that could move cells: a change to anything its Shape reads,
+# or of its perspective, ends it, and so do the first thing typed or pasted into another cell (its editor, or
 # a reference cell's list), Escape (when nothing else takes it), closing its Shape, and the paste. Each
 # case names the mutation that turns it red.
 
@@ -70,7 +72,7 @@ end
 
 describe "moving a cell with Ctrl+X / Ctrl+V" do
     # The data-safety case: the cut pointed at a grid position, so after an insert the paste moved another
-    # record's cell. Red before the fix. Mutation: drop the version from the cut's stamp.
+    # record's cell. Red before the fix. Mutation: drop the pivot's version (the Shape's read version) from the stamp.
     it "moves nothing after a record was inserted since the cut" do
         ui = EmbraceUI.tables(PEOPLE)
         shape = ui.shape("People")
@@ -195,9 +197,9 @@ describe "a pending cell cut and a reference cell's list" do
     end
 end
 
-describe "a pending cell cut ends on any change of the data or the Shape's perspective" do
+describe "a pending cell cut ends on a change to what its Shape reads or to its perspective" do
     # For each: cut Rank 1's Name, make the change, the mark is gone, and a paste at Rank 2 moves nothing.
-    # Mutations: drop the version from the stamp (all but the filter); drop the pivot
+    # Mutations: drop the pivot's version from the stamp (all but the filter); drop the pivot
     # identity (the filter - a new pivot, no version moved).
     {
         "a deleted record"              => ->(ui : EmbraceUI, s : ShapeState) { ui.delete_record(s, 2, "Age") },
@@ -207,15 +209,15 @@ describe "a pending cell cut ends on any change of the data or the Shape's persp
         "a commit"                      => ->(ui : EmbraceUI, s : ShapeState) { ui.shape_menu(s, :commit) },
         # (No EmbraceUI act drives the filter panel yet; the filter specs set it the same way.)
         "a filter hiding a record" => ->(ui : EmbraceUI, s : ShapeState) {
-            s.filter_add(0, s.column_distinct_values(0).map(&.[0]).reject { |v| v == "Bo" }.to_set)
+            s.filter_add(s.column_id(0), s.column_distinct_values(0).map(&.[0]).reject { |v| v == "Bo" }.to_set)
             s.update(true)
             ui.app.request_rebuild
             ui.renderer.settle_rendering(ui.app)
         },
         "the Rank order flipped" => ->(ui : EmbraceUI, s : ShapeState) {
             fl = s.fieldlist.not_nil!
-            name_col = Table::Lazy::Fieldlist::ColumnIndices::Name.value
-            sort_col = Table::Lazy::Fieldlist::ColumnIndices::SortAscending.value
+            name_col = Table::Lazy::Pivot::FieldlistColumns::Name.value
+            sort_col = Table::Lazy::Pivot::FieldlistColumns::SortAscending.value
             rank = (0...fl.size[0]).find! { |ri| fl[[ri, name_col]] == "Rank" }
             fl[[rank, sort_col]] = !fl[[rank, sort_col]].as(Bool)
             Fixtures.refresh(ui.app, ui.renderer, s)
@@ -244,7 +246,27 @@ describe "a pending cell cut ends on any change of the data or the Shape's persp
         end
     end
 
-    # The switch moves the version too: no single mutation of the stamp turns this red.
+    # A filter the Shape has, edited: the same pivot re-selects (no new one), so its version is what moves.
+    # Mutation: drop the pivot's version from the stamp.
+    it "ends on an edit of a filter the Shape has" do
+        ui = EmbraceUI.tables(FLAGGED)
+        shape = ui.shape("People")
+        every = shape.column_distinct_values(0).map(&.[0]).to_set
+        shape.filter_add(shape.column_id(0), every)
+        Fixtures.refresh(ui.app, ui.renderer, shape)
+        ui.cut_cell(shape, 1, "Name")
+        pivot = shape.matrix_userdata_rc
+        shape.filter_set_values(shape.column_id(0), every.reject { |v| v == 3_i64 }.to_set)
+        Fixtures.refresh(ui.app, ui.renderer, shape)
+        shape.matrix_userdata_rc.should be(pivot) # the precondition: no new pivot
+        ui.cut_marked(shape).should be_nil
+        before = all_names(ui, shape)
+        ui.paste_cell(shape, 2, "Name")
+        all_names(ui, shape).should eq(before)
+        ui.status.should contain(EmbraceApp::NOTHING_TO_PASTE)
+    end
+
+    # The switch moves the pivot's version too: no single mutation of the stamp turns this red.
     it "ends on a switch of the Shape's table (and back)" do
         ui = EmbraceUI.new(Fixtures.app(WITH_REFERENCE, open: "People")[0])
         shape = ui.shape("People")
@@ -268,12 +290,154 @@ describe "a pending cell cut ends on any change of the data or the Shape's persp
         ui.cut_marked(shape).should be_nil
     end
 
-    # Not typed (typing ends a cut on its first character already): a cell set in the other Shape.
+    # Not typed (typing ends a cut on its first character already): a cell set in the other Shape - in a field the
+    # cut's Shape shows.
     it "ends on a change made in another Shape of the same table" do
         ui, a, b = two_shapes(FLAGGED)
         ui.cut_cell(a, 1, "Name")
         ui.press_on_cell(b, 2, "Ok", "Ctrl+T")
         ui.cut_marked(a).should be_nil
+    end
+end
+
+# People beside tables its Shape does not reach: Tasks, which references Places. Done and Ok for real checkboxes.
+private ELSEWHERE = <<-EOT
+    Places
+    Spot
+    Pier
+    Park
+
+    People
+    Name | Age | Ok
+    Al | 1 |
+    Bo | 2 |
+    Cy | 3 |
+
+    Tasks
+    Task | Group | Hours | Done | Where_Spot
+    t1 | g | 1 | | Pier
+    t2 | g | 2 | | Park
+    t3 | h | 3 | | Pier
+    EOT
+
+# A Shape on People (A, the cut's), a second one on People (B), one on Tasks (T) - each on its own context.
+private def elsewhere : {EmbraceUI, ShapeState, ShapeState, ShapeState}
+    ui = EmbraceUI.new(Fixtures.app_on(ELSEWHERE, ["People", "People", "Tasks"])[0])
+    {ui, ui.app.shapes[0], ui.app.shapes[1], ui.app.shapes[2]}
+end
+
+# `other` commits and A then writes on the commit it still shows: A's write opens a commit of its own - a branch -
+# so `other`'s writes from here on land on a commit A's context does not see. Both before the cut: each is a change
+# that ends one.
+private def branch_apart(ui, a, other) : Nil
+    ui.shape_menu(other, :commit)
+    ui.press_on_cell(a, 3, "Ok", "Ctrl+T")
+end
+
+# The act, and what it moved: {anything written, metadata written (a commit opened, a rank moved)}. A keep row must
+# write (else nothing was tested) and must not write metadata (else it tests that rule instead of its own); an end
+# row through that rule must.
+private def moved(ui, & : ->) : {Bool, Bool}
+    p = ui.app.persistency
+    version, meta = p.version, p.meta_version
+    yield
+    {p.version != version, p.meta_version != meta}
+end
+
+describe "a pending cell cut and a write its Shape does not read" do
+    # For each: cut Rank 1's Name in A, then a write that is not typed (typing ends a cut on its own) to something A
+    # does not read - the mark stays, and a paste at Rank 2 moves the cell. Red while any write ends every cut.
+    # Mutation: the store's version in the stamp (every write moves it) - all of these red.
+    {
+        "Ctrl+T in a Shape on a table it does not reach" => {
+            ->(ui : EmbraceUI, a : ShapeState, b : ShapeState, t : ShapeState) { },
+            ->(ui : EmbraceUI, a : ShapeState, b : ShapeState, t : ShapeState) { ui.press_on_cell(t, 1, "Done", "Ctrl+T") },
+        },
+        "Ctrl+T in another Shape of its table, on a field left out of its field tree" => {
+            ->(ui : EmbraceUI, a : ShapeState, b : ShapeState, t : ShapeState) { ui.select_field(a, "People", "Ok") },
+            ->(ui : EmbraceUI, a : ShapeState, b : ShapeState, t : ShapeState) { ui.press_on_cell(b, 1, "Ok", "Ctrl+T") },
+        },
+        # An Unused field is part of the Shape's table, but its pivot does not read it.
+        "Ctrl+T in another Shape of its table, on a field it holds as Unused" => {
+            ->(ui : EmbraceUI, a : ShapeState, b : ShapeState, t : ShapeState) {
+                Fixtures.pivot(a, ["Rank"], aggregates: ["Name", "Age"])
+                Fixtures.refresh(ui.app, ui.renderer, a)
+            },
+            ->(ui : EmbraceUI, a : ShapeState, b : ShapeState, t : ShapeState) { ui.press_on_cell(b, 1, "Ok", "Ctrl+T") },
+        },
+        "a checkbox toggled on another branch, in a Shape on a table it does not reach" => {
+            ->(ui : EmbraceUI, a : ShapeState, b : ShapeState, t : ShapeState) { branch_apart(ui, a, t) },
+            ->(ui : EmbraceUI, a : ShapeState, b : ShapeState, t : ShapeState) { ui.press_on_cell(t, 1, "Done", "Ctrl+T") },
+        },
+        # The written field is one A shows - on a commit A's context does not see.
+        "Ctrl+T on another branch, in another Shape of its table, on a field it shows" => {
+            ->(ui : EmbraceUI, a : ShapeState, b : ShapeState, t : ShapeState) { branch_apart(ui, a, b) },
+            ->(ui : EmbraceUI, a : ShapeState, b : ShapeState, t : ShapeState) { ui.press_on_cell(b, 1, "Ok", "Ctrl+T") },
+        },
+        # Picked without typing (no list filter typed into, which ends a cut by its own rule).
+        "a reference picked from its list in a Shape on a table it does not reach" => {
+            ->(ui : EmbraceUI, a : ShapeState, b : ShapeState, t : ShapeState) { },
+            ->(ui : EmbraceUI, a : ShapeState, b : ShapeState, t : ShapeState) {
+                ui.press_on_cell(t, 1, "Where", "Enter") # the list opens
+                ui.press("Down")
+                ui.press("Enter") # Pier -> Park
+            },
+        },
+        "a value dragged into another group in a Shape on a table it does not reach" => {
+            ->(ui : EmbraceUI, a : ShapeState, b : ShapeState, t : ShapeState) {
+                Fixtures.pivot(t, ["Group"], columns: ["Task"], aggregates: ["Hours"])
+                Fixtures.refresh(ui.app, ui.renderer, t)
+            },
+            ->(ui : EmbraceUI, a : ShapeState, b : ShapeState, t : ShapeState) {
+                ui.drag_cell t, rows: ["g"], cols: ["t1"], onto_rows: ["h"], onto_cols: ["t1"]
+            },
+        },
+    }.each do |write, (setup, act)|
+        it "survives #{write}, and the paste then moves the cell" do
+            ui, a, b, t = elsewhere
+            setup.call(ui, a, b, t)
+            ui.cut_cell(a, 1, "Name")
+            moved(ui) { act.call(ui, a, b, t) }.should eq({true, false}) # a value write, no commit opened
+            ui.cut_marked(a).should eq({1, "Name"})
+            ui.paste_cell(a, 2, "Name")
+            names(ui, a).should eq(["Bo", "Al", "Cy"])
+            ui.status.should_not contain(EmbraceApp::NOTHING_TO_PASTE)
+        end
+    end
+
+    # The control rows: a write to something A reads ends the cut, however it is made, and so does anything that
+    # re-derives every Shape (a commit opened, a rank moved). Green before and after. Mutation: the pivot's version
+    # (the Shape's read version) dropped from the stamp - the pivot object is kept across writes, so nothing else in
+    # the stamp moves: all of these red.
+    {
+        # Through the reference: A shows Cities' City as its Home.
+        "a referenced value cleared (Ctrl+U) in a Shape on the referenced table" => {
+            false, ->(ui : EmbraceUI, a : ShapeState, other : ShapeState) { ui.press_on_cell(other, 1, "City", "Ctrl+U") },
+        },
+        # Its Shape still shows the commit before: the write opens a commit there (a branch) - metadata.
+        "the first Ctrl+T after a commit, in a Shape on a table it does not reach" => {
+            true, ->(ui : EmbraceUI, a : ShapeState, other : ShapeState) { ui.press_on_cell(other, 1, "Done", "Ctrl+T") },
+        },
+        "a record dragged to another Rank in a Shape on a table it does not reach (a rank moved)" => {
+            true, ->(ui : EmbraceUI, a : ShapeState, other : ShapeState) { ui.drag_cell(other, 1, "Task", onto_rank: 3) },
+        },
+    }.each do |write, (metadata, act)|
+        it "ends on #{write}" do
+            if metadata
+                ui, a, _, other = elsewhere
+                ui.shape_menu(a, :commit) if write.includes?("after a commit")
+            else
+                ui = EmbraceUI.new(Fixtures.app_on(WITH_REFERENCE, ["People", "Cities"])[0])
+                a, other = ui.app.shapes[0], ui.app.shapes[1]
+            end
+            ui.cut_cell(a, 1, "Name")
+            moved(ui) { act.call(ui, a, other) }.should eq({true, metadata})
+            ui.cut_marked(a).should be_nil
+            before = all_names(ui, a)
+            ui.paste_cell(a, 2, "Name")
+            all_names(ui, a).should eq(before)
+            ui.status.should contain(EmbraceApp::NOTHING_TO_PASTE)
+        end
     end
 end
 
@@ -350,12 +514,12 @@ describe "Escape and a pending cell cut" do
     it "leaves the cut while a filter's search field has the focus" do
         ui = EmbraceUI.tables(PEOPLE)
         shape = ui.shape("People")
-        shape.filter_add(0, shape.column_distinct_values(0).map(&.[0]).to_set) # before the cut: it is a change
+        shape.filter_add(shape.column_id(0), shape.column_distinct_values(0).map(&.[0]).to_set) # before the cut: it is a change
         shape.update(true)
         ui.app.request_rebuild
         ui.renderer.settle_rendering(ui.app)
         ui.cut_cell(shape, 1, "Name")
-        ui.ui.press("Escape", on: "filter_search_0_#{shape.id}")
+        ui.ui.press("Escape", on: "filter_search_#{shape.column_id(0)}_#{shape.id}")
         ui.cut_marked(shape).should eq({1, "Name"})
     end
 

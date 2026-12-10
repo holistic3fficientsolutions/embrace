@@ -16,8 +16,7 @@ Table::Base(T)                              src/table/base.cr
     │   ├── Raw::Derived(T)
     │   ├── Raw::Combined(T)
     │   ├── Raw::Memory(T)
-    │   ├── Raw::Indexed(T)
-    │   └── Raw::Permuted(T)
+    │   └── Raw::Indexed(T)
     ├── Table::Lazy::Aggregate(T)           src/table/pivot.cr
     ├── Table::Lazy::Fieldlist(T,U)         src/fieldlist.cr
     ├── Table::Lazy::Pivot::Base(T)         src/table/pivot.cr
@@ -38,12 +37,12 @@ Every table has:
 Iterators:
 - `each` — traverses all cells in dimension order (innermost dimension varies fastest)
 - `each.with_index2` — yields `{value, Array(Int32) index}` (vs. standard `with_index` which gives flat Int32)
-- `each.with_dim` — yields `{value, Int32 dimension}` indicating which dimension just advanced (used by `to_csv`)
 
 Convenience:
 - `to_a` — flat array of all cells
-- `to_a2` — 2D array (only for 2D tables)
-- `to_csv` — CSV string (up to 3D; separators: `\n`, `;`, `/`)
+
+The specs add `to_a2` (a 2D table as an array of rows, through the iterator's `with_index2`) and `Raw::Permuted`
+(a permutation of dimensions) in `spec/support/table_helpers.cr`: nothing in production uses them.
 
 The `TableIterator` handles arbitrary-dimensional iteration with a rolling index.
 
@@ -76,8 +75,13 @@ private abstract def update
 
 - `map_cell` — given a local index, return `{parent_table, parent_index}` to delegate to
 - `map_hyperplane` — map a hyperplane operation (add/remove/move) to the parent
-- `version` — increments on every data change; used for cache invalidation
-- `update` — lazily recompute caches when parent version changes
+- `version` — moves whenever anything the table serves may have changed; used for cache invalidation
+- `structure_version` — moves whenever its frame (rows, columns, what they mean) may have changed;
+  `changed_columns_since(pair)` names the root columns whose values moved since a pair read
+  earlier, or nil when it cannot say (the default)
+- `update` — lazily recompute caches when parent version changes (a structure cache - a filter's
+  selection, a pivot's tree, a Simple's headers - only when a parent cannot say its frame held, or
+  the columns it names meet what the cache read: `Table::Lazy::Gate`)
 
 ### Multi-Assignment Protocol
 
@@ -140,10 +144,6 @@ Adds auto-indexed dimensions to a parent. One dimension is "not indexed" — the
 writes to it. All other dimensions get automatic sequential indices. Writing to an
 indexed axis triggers `move_hyperplane`. The index includes a root cell at position 0.
 
-### Raw::Permuted(T)
-
-Arbitrary permutation of dimensions. `@permutation` maps new dimension → old dimension.
-
 ## Hyperplanes — The Uniform Interface
 
 All table types expose the same hyperplane interface (defined in `Table::Lazy::Base`):
@@ -182,8 +182,10 @@ and a set of column groups, it displays aggregated values:
 ## Design Principles
 
 1. **Lazy evaluation**: No data is copied through the chain. `[]?` traces to the root.
-2. **Version-based invalidation**: Each table has a `version` counter. Children check
-   `parent.version` in `update` and recompute caches only when needed.
+2. **Version-based invalidation**: Each table has a `version` token. Children check
+   `parent.version` in `update` and recompute caches only when needed - a structure cache only
+   when the parent's frame moved or a column it read did. The filter decides FIRST, at its own
+   tokens: a pivot above asks it before it re-selects.
 3. **Dimension-agnostic**: The abstraction supports arbitrary dimensions, even though
    most practical uses are 2D.
 4. **Index returns**: All mutating methods (`[]=`, `hyperplane_add`, `hyperplane_move`)

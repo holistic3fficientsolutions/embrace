@@ -1,3 +1,5 @@
+require "spec"
+require "../../spec/spec_helper"
 require "./support/embrace_ui"
 
 # Load, Save as and Import's Browse, as a user meets them through the File menu - only what is embrace's own: which
@@ -116,6 +118,27 @@ describe "the file dialogs, from the File menu" do
                 ui.ui.expect_reported("Cannot open folder 'sub'") { ui.ui.click("#{load}_path_#{sub}") }
             end
             ui.status.should contain("Cannot open folder 'sub'")
+        end
+    end
+
+    it "reports a pasted path to a folder that does not exist in embrace's words, and stays where it was" do
+        fixture_folder do |dir|
+            ui = EmbraceUI.new(Fixtures.app(ROWS)[0])
+            ui.menu(:file_load)
+            ui.dialog(:load) do |d|
+                load = ui.ui.only("dirbrowser_").id
+                missing = File.join(dir, "missing")
+                here = ui.ui.text("#{load}_path_#{Path[Dir.current].parts.size - 1}") # the last path button
+                ui.ui.press("Ctrl+L", on: "#{load}_filename")
+                CrymbleUI::Widget.clipboard.text = missing + "/"
+                ui.ui.press("Ctrl+V") # a paste: embrace's own Ctrl+V (cell paste) must not take it
+                # the report names the folder as resolved (absolute), not as typed
+                ui.ui.expect_reported("Cannot open folder '#{File.expand_path(missing)}'") { ui.ui.press("Enter") }
+                ui.ui.text("#{load}_goto_field").should eq(missing + "/") # the entry keeps what was pasted
+                ui.ui.press("Escape") # the entry closes, the dialog stays
+                ui.ui.text("#{load}_path_#{Path[Dir.current].parts.size - 1}").should eq(here) # where it was
+            end
+            ui.status.should contain("Cannot open folder '#{File.expand_path(File.join(dir, "missing"))}'")
         end
     end
 

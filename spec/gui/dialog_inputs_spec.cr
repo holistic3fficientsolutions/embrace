@@ -1,3 +1,5 @@
+require "spec"
+require "../../spec/spec_helper"
 require "./support/embrace_ui"
 require "crexcel"
 
@@ -143,6 +145,29 @@ describe "a dialog's text field" do
             d.press :reftable, "Enter" # the list opens
             ui.ui.press("Down")
             ui.ui.press("Enter")       # a table picked: the dialog rebuilds, with a field picker now
+            ui.ui.present?(d.part(:reffield)).should be_true
+            d.click :ok
+        end
+        ui.configurator_field(shape, "People", "Friend")
+    end
+
+    # A dialog's picker is a standalone combo box: opened by a typed letter, its arrows stay in its list (they move the
+    # highlight and the caret, pick nothing and close nothing); only a grid's cell hands them back to the grid.
+    it "Add field: the arrows after a letter typed on the reference table picker stay in its list" do
+        ui = EmbraceUI.tables(PEOPLE)
+        shape = ui.shape("People")
+        ui.click("mx_addf_dlg_#{shape.id}")
+        ui.dialog(:add_field) do |d|
+            d.fill :name, "Friend"
+            d.type :reftable, "p" # the list opens, filtered to "People"
+            picker = ui.ui.find(d.part(:reftable)).as(CrymbleUI::ComboBox)
+            picker.popup_open?.should be_true
+            %w(Down Left Up Right).each do |key|
+                ui.ui.press(key)
+                picker.popup_open?.should be_true
+            end
+            ui.ui.present?(d.part(:reffield)).should be_false # nothing picked
+            ui.ui.press("Enter")                               # Enter picks the highlighted table
             ui.ui.present?(d.part(:reffield)).should be_true
             d.click :ok
         end

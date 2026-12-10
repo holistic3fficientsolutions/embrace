@@ -25,13 +25,13 @@ include Persistency
 # (crymble-ui's MatrixAdapter contract check fires on the sequence's earlier moves, which change the row/column
 # count); a normal build heals it and stays green.
 
-private CI_NAME  = GUI::Widget::FieldlistConstants::ColumnIndices::Name
-private CI_CLASS = GUI::Widget::FieldlistConstants::ColumnIndices::Class
-private CI_RANK  = GUI::Widget::FieldlistConstants::ColumnIndices::Rank
-private RC_COL   = GUI::Widget::FieldlistConstants::RowClass::ColumnHeader
-private RC_ROW   = GUI::Widget::FieldlistConstants::RowClass::RowHeader
-private RC_AGG   = GUI::Widget::FieldlistConstants::RowClass::Aggregate
-private RC_FREE  = GUI::Widget::FieldlistConstants::RowClass::Unused
+private CI_NAME  = Table::Lazy::Pivot::FieldlistColumns::Name
+private CI_CLASS = Table::Lazy::Pivot::FieldlistColumns::Class
+private CI_RANK  = Table::Lazy::Pivot::FieldlistColumns::Rank
+private RC_COL   = Table::Lazy::Pivot::Classes::Column
+private RC_ROW   = Table::Lazy::Pivot::Classes::Row
+private RC_AGG   = Table::Lazy::Pivot::Classes::Aggregate
+private RC_FREE  = Table::Lazy::Pivot::Classes::Unused
 
 private def make_demo_app : EmbraceApp
     Fixtures.app(<<-EOT, open: "Allocations")[0]
@@ -124,11 +124,13 @@ end
 
 describe "Field-list move that un-merges the first column" do
     around_all do |example|
-        ENV["EMBRACE_SHAPE_PANEL_WIDTH"] = "900"
-        ENV["EMBRACE_SHAPE_PANEL_HEIGHT"] = "700"
-        example.run
-        ENV.delete("EMBRACE_SHAPE_PANEL_WIDTH")
-        ENV.delete("EMBRACE_SHAPE_PANEL_HEIGHT")
+        saved_panel_size = EmbraceApp.shape_panel_size
+        EmbraceApp.shape_panel_size = {900.0, 700.0}
+        begin
+            example.run
+        ensure
+            EmbraceApp.shape_panel_size = saved_panel_size
+        end
     end
 
     it "un-merges c1 and lands every field where it was dropped" do

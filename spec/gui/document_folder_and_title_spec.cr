@@ -1,3 +1,5 @@
+require "spec"
+require "../../spec/spec_helper"
 require "./support/embrace_ui"
 
 # Where the document is, as the user meets it: a file dialog starts in the folder of the file last picked in one

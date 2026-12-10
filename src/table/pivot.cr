@@ -7,6 +7,7 @@ require "./base"
 require "./raw"
 require "./lazy"
 require "./sparse"
+require "./gate"
 require "../patch"
 require "../exception"
 
@@ -36,6 +37,8 @@ require "../exception"
 # be aware that this class inherits from normal lazy tables
 
 class Table::Lazy::Aggregate(T) < Table::Lazy::Base(T)
+    include Table::Lazy::Wrapper(T)
+    private def upstream : Table::Lazy::Base(T); @parent; end
     @version : Int32? = nil
     @sums_cache = Hash(Index,Int64|Float64|Nil).new
     def initialize(@parent : Table::Lazy::Raw::Base(T), @columns : Array(Array(Int32)))
@@ -115,23 +118,9 @@ class Table::Lazy::Aggregate(T) < Table::Lazy::Base(T)
         end
     end
     private def mymap_cell(index : Index) : {Table::Lazy::Raw::Base(T),Index|Nil} | Nil
-        s = @parent.size[0]
-        c = nil
-        (row = @columns[index[0]]?) && (c = row[index[1]]?)
-        if @columns.size > 0 # aggregates defined, so we need to obey them
-            if c
-                # valid aggregate region
-                if s == 1
-                    # in case there is (a) at least one aggregate column defined and (b) exactly one parent row, we can yield the original value
-                    {@parent, [0,c]}
-                else
-                    {@parent, [0,c]} # just the first candidate, most notably for #hyperplane_get_name
-                end
-            else
-                nil
-            end
-        else
-            {@parent, nil} # the full table, not an artificial singularity
+        return {@parent, nil} if @columns.empty? # no aggregate defined: the full table, not an artificial singularity
+        if (row = @columns[index[0]]?) && (c = row[index[1]]?) # a valid aggregate region
+            {@parent, [0,c]} # its first candidate (the value itself for one parent row), most notably for #hyperplane_get_name
         end
     end
     protected def map_hyperplane(dimension : Int32, index : Index) : {Table::Lazy::Raw::Base(T),Int32,Index}|Nil
@@ -139,19 +128,6 @@ class Table::Lazy::Aggregate(T) < Table::Lazy::Base(T)
         res = mymap_cell(index)
         assert(res && !res[1].nil?)
         {res[0], dimension, res[1].not_nil!} # we just pass on the dimension
-    end
-    protected def version : Int32
-        @parent.version
-    end
-    protected def multiassign_begin # typically passed on to parent; root keeps track of multiassign_begin
-        update
-        @parent.multiassign_begin
-    end
-    protected def multiassign_end
-        @parent.multiassign_end
-    end
-    protected def is_multiassign? : Bool # if locked, #update should not be called (for all non-root tables)
-        @parent.is_multiassign?
     end
     private def update
         if !is_multiassign? && (@version != @parent.version)
@@ -167,11 +143,12 @@ end
 # we need to react properly, e.g. return nil or empty tables etc; so this is a sort of padding.
 # TODO(pivot): awkward responsibility split — Hierarchic makes the split but never defines the padding value, so Simple supplies it here
 class Table::Lazy::Pivot::Simple(T,U) < Table::Lazy::Raw::Base(T)
-    @version : Int32?
+    include Table::Lazy::Gate
+    include Table::Lazy::Wrapper(T)
+    private def upstream : Table::Lazy::Base(T); @parent; end
     protected def initialize(@parent : Table::Lazy::Raw::Base(T), @constraints : Hash(Int32,Int32), @row_headers : Array({column: Int32, sort_asc?: Bool}), @col_headers : Array({column: Int32, sort_asc?: Bool}))
         @headers = Table::Sparse(RootedTree(T, T)).new([0,0]) # node is the header value, edge is the child header value
         @tables = Table::Sparse(Table::Lazy::Raw::Base(T)).new([0,0]) # will have subtables of @parent; header cells will just have 1-dim tables, having all representant cells of the corresponding @parent column; intersection cells have 2-dim with only some rows removed, no columns
-        @version = nil
         # dummy initializers follow
         @tree_row = RootedTree({Int32,Int32}, T).new({0,0}) # actually we are only interested in the edge structure, not the node values (rest would work with automatic variables)
         @tree_col = RootedTree({Int32,Int32}, T).new({0,0}) # dito
@@ -213,22 +190,11 @@ class Table::Lazy::Pivot::Simple(T,U) < Table::Lazy::Raw::Base(T)
             # we should only be called for header cells; can happen in edge cases, e.g. spec/table/vt-pivot_spec.cr, "hunting bugs #14"
             raise ConditionsNotMet.new("No assignment possible")
         end
-        cell = (@headers[index]? || @empty_tree).value
         # in the non-reference case, we manually change all values in this (local) cluster
         cell = @tables[index] # always dense for headers
         (0...cell.size[0]).each do |i|
             cell[[i]] = value
         end
-    end
-    protected def get_siblings(index : Index) : Array(T)
-        update
-        assert(in_header_bounds?(index))
-        assert((index[0] >= @ch) || (index[1] >= @rh))
-        res = Array(T).new
-        if tree = @headers[index]?
-            tree.parent.not_nil!.each {|e,n| res << n.value} # up one level, then all children
-        end
-        res
     end
     protected def map_cell(index : Index) : {Table::Lazy::Raw::Base(T),Index}
         map_cell?(index) || assert(false) # we should only be called for live header cells
@@ -258,11 +224,6 @@ class Table::Lazy::Pivot::Simple(T,U) < Table::Lazy::Raw::Base(T)
     protected def cols
         update
         @tables.cols
-    end
-    # The version of its parent - derives nothing (a stale table rebuilds on its next DATA read, under exactly this
-    # version).
-    def version : Int32
-        @parent.version
     end
     protected def get_clusters(index : Index) : Hash(Int32, {T, Int32?}) # column_index => {value, rank}
         res = Hash(Int32, {T, Int32?}).new
@@ -339,46 +300,57 @@ class Table::Lazy::Pivot::Simple(T,U) < Table::Lazy::Raw::Base(T)
             nil
         end
     end
+    # Instrumentation: how many times this pivot re-derived its headers and intersections (O(rows)) - a spec's probe.
+    getter builds = 0
+    # Through the structure caches' gate (Table::Lazy::Gate): a Simple a pivot built keeps its headers across every
+    # write its pivot keeps its tree across (it read no more than its pivot did), and re-derives alone only past the
+    # write log's bound, to the same headers.
     private def update # the update mechanism, should be called at the beginning in every method that gets/sets some data
-        if !is_multiassign? && (@version != @parent.version)
-            # important: all the single steps have O(n), so overall runtime is still linear!
-            # create the headers
-            row_headers_indices = @row_headers.map(&.[:column])
-            col_headers_indices = @col_headers.map(&.[:column])
-            tree_row = cluster_row_ids(row_headers_indices)
-            tree_col = cluster_row_ids(col_headers_indices)
-            sort_cluster(tree_row, @row_headers)
-            sort_cluster(tree_col, @col_headers)
-            @tree_row = simplify_tree(tree_row)
-            @tree_col = simplify_tree(tree_col)
-            # save sizes
-            @rw = tree_row.width
-            @cw = tree_col.width
-            @rh = tree_row.height
-            @ch = tree_col.height
-            # calculate all the intersection sets
-            @tables = typeof(@tables).new([@ch+@rw, @rh+@cw])
-            calculate_intersections(tree_row, tree_col)
-            # calculate the header cells
-            row_header_matrix = calc_headers(tree_row, row_headers_indices).transpose
-            col_header_matrix = calc_headers(tree_col, col_headers_indices)
-            @headers = typeof(@headers).new([@ch+@rw, @rh+@cw])
-            copy_headers(row_header_matrix, {@ch, 0})
-            copy_headers(col_header_matrix, {0, @rh})
-            @version = @parent.version
-        end
+        gate_keeps?(@parent, 0) { } unless is_multiassign?
+        return unless gate_pending?
+        @builds += 1
+        gate_derive { derive }
+        gate_saw(@parent, 0)
+    end
+    private def derive : Nil
+        # important: all the single steps have O(n), so overall runtime is still linear!
+        # create the headers
+        row_headers_indices = @row_headers.map(&.[:column])
+        col_headers_indices = @col_headers.map(&.[:column])
+        tree_row = cluster_row_ids(row_headers_indices)
+        tree_col = cluster_row_ids(col_headers_indices)
+        sort_cluster(tree_row, @row_headers)
+        sort_cluster(tree_col, @col_headers)
+        @tree_row = simplify_tree(tree_row)
+        @tree_col = simplify_tree(tree_col)
+        # save sizes
+        @rw = tree_row.width
+        @cw = tree_col.width
+        @rh = tree_row.height
+        @ch = tree_col.height
+        # calculate all the intersection sets
+        @tables = typeof(@tables).new([@ch+@rw, @rh+@cw])
+        calculate_intersections(tree_row, tree_col)
+        # calculate the header cells
+        row_header_matrix = calc_headers(tree_row, row_headers_indices).transpose
+        col_header_matrix = calc_headers(tree_col, col_headers_indices)
+        @headers = typeof(@headers).new([@ch+@rw, @rh+@cw])
+        copy_headers(row_header_matrix, {@ch, 0})
+        copy_headers(col_header_matrix, {0, @rh})
     end
     private def cluster_row_ids(column_ids : Array(Int32)) # column_ids: array of column _IDs_ (i.e. types), e.g. [1,3] meaning ["Quarter", "Name"]
         tree = RootedTree(Set(Int32), T).new
         # first, we insert row-by-row - we push every row_id down to the leaf
+        constraints = Hash(Int32,Int32).new # column_index => rank index; one Hash for every row (#constrain copies it)
         (0...@parent.size[0]).each do |row|
             parent = tree # we always start with the root
-            constraints = @constraints.dup # column_index => rank index; TODO(pivot): slow
+            constraints.clear.merge!(@constraints)
             parent.value.add(row) # we add the rows to all nodes, also root node
             column_ids.each do |col_id|
-                value = @parent[[row, col_id]]
+                cell = [row, col_id]
+                value = @parent[cell]
                 value.constrain(constraints) if value.is_a?(Interface::Referenceable) # we constrain header cells already here
-                rank = value.is_a?(Interface::Referenceable) ? value.rank : @parent.hyperplane_get_rank(1, [row, col_id]) # important differentiation (this is inline with VT#constrain_reference)
+                rank = value.is_a?(Interface::Referenceable) ? value.rank : @parent.hyperplane_get_rank(1, cell) # important differentiation (this is inline with VT#constrain_reference)
                 constraints[col_id] = rank if rank # prepare for next internal Simple level
                 child = parent[value]?
                 if child.nil?
@@ -454,13 +426,12 @@ class Table::Lazy::Pivot::Simple(T,U) < Table::Lazy::Raw::Base(T)
     end
     private def calculate_intersections(tree_row, tree_col)
         numrows = @parent.size[0]
-        rowid2matrixindex = Table::Lazy::Raw::Memory(Int32).new([numrows,2]) # all the Arrays and StaticArrays don't work well
-        augment_rows(rowid2matrixindex, tree_row, true)
-        augment_rows(rowid2matrixindex, tree_col, false)
+        rowid2row = augment_rows(numrows, tree_row) # each row's intersection cell: its row ...
+        rowid2col = augment_rows(numrows, tree_col) # ... and its column
         cells = Hash({Int32,Int32},Array(Int32)).new
         (0...numrows).each do |rowid|
-            r = rowid2matrixindex[[rowid,0]]
-            c = rowid2matrixindex[[rowid,1]]
+            r = rowid2row[rowid]
+            c = rowid2col[rowid]
             cells[{@ch+r,@rh+c}] ||= Array(Int32).new
             cells[{@ch+r,@rh+c}] << rowid
         end
@@ -470,14 +441,16 @@ class Table::Lazy::Pivot::Simple(T,U) < Table::Lazy::Raw::Base(T)
         end
     end
     # map the intersection cell position to the original row_ids (two calls necessary: one for row, one for col)
-    private def augment_rows(rowid2matrixindex, tree, is_row)
+    private def augment_rows(numrows : Int32, tree) : Array(Int32)
+        rowid2index = Array(Int32).new(numrows, 0)
         index = 0
         tree.dfs_down do |_,child|
             if child.size == 0 # we consider only leaves
-                child.value.each {|rowid| rowid2matrixindex[[rowid,is_row ? 0 : 1]] = index}
+                child.value.each {|rowid| rowid2index[rowid] = index}
                 index += 1 # nevertheless we always advance to the next (matrix) index
             end
         end
+        rowid2index
     end
     private def calc_headers(tree : RootedTree(Set(Int32),T), column_ids : Array(Int32))
         # make matrix out of tree (fill up empty cells)
@@ -534,26 +507,23 @@ class Table::Lazy::Pivot::Simple(T,U) < Table::Lazy::Raw::Base(T)
             nil
         end
     end
-    protected def multiassign_begin # typically passed on to parent; root keeps track of multiassign_begin
+    protected def multiassign_begin # no flush (unlike a Wrapper's begin): a decided re-derive runs at its next data read
         @parent.multiassign_begin
     end
-    protected def multiassign_end
-        @parent.multiassign_end
-    end
-    protected def is_multiassign? : Bool # if locked, #update should not be called (for all non-root tables)
-        @parent.is_multiassign?
-    end
 end
 
-# column indices in fieldlist
+# The field list's columns as it shows them (Table::Lazy::Fieldlist; its own table, Fieldlist::ColumnIndices,
+# holds more): what a pivot reads, the GUI's field list edits, a spec writes. One row per field.
 enum Table::Lazy::Pivot::FieldlistColumns
     Rank # TODO(pivot): calculated level; couples this enum to Indexed usage
-    Column # index
-    PivotClass
+    Column # the user column's index
+    Class # a Classes value, as Int64
     Level
-    IsRowColSortAsc
+    SortAscending
+    Name # read-only
 end
 
+# A field's class: what it is in the pivot (in the field list's Class column as its value, an Int64)
 enum Table::Lazy::Pivot::Classes
     Unused
     Column
@@ -570,20 +540,62 @@ end
 
 # @tree structure (see #populate_hierarchy_tree) is defining the pivoting hierarchy
 # in the simplest ("normal") form, root is Simple(T,U) with children Aggregate(T) with the edges {row_idx,col_idx} for sparsely exiting intersections
-# - @tree inner nodes are always Simple(T,U)
-# - @tree leaves are Aggregate(T)
+# - each @tree node's value is a Node: its table, that table's offsets and its children by grid cell
+# - @tree inner nodes' tables are always Simple(T,U)
+# - @tree leaves' tables are Aggregate(T)
 #
 # T being type of input table cell
 # U being type of input table reference cell
 # V being type of input fieldlist table cell
 class Table::Lazy::Pivot::Hierarchic(T,U,V) < Table::Lazy::Raw::Base(T)
-    @version : Int32?
-    @tree : Nil | RootedTree(Table::Lazy::Base(T),{Int32,Int32})
+    # Why a value of the other kind is refused in a reference cell (the only mismatch typing, a toggle or a paste make)
+    REFERENCE_MISMATCH = "A reference cell takes a record picked from its list, not a value"
+    include Table::Lazy::Gate
+    include Table::Lazy::Wrapper(T)
+    private def upstream : Table::Lazy::Base(T); @parent; end
+    # One @tree node: a sub-table, its offsets ({offsets_height, offsets_width}, set by #calc_offsets) and its children
+    # by grid cell - looked up by index, never by a Hash (a lookup keyed by the table object would follow the heap
+    # layout, one by {row, col} the hasher seed; a cell read makes several per level). The children are held twice:
+    # RootedTree's Hash (for #each / #dfs_up, in insertion order) and this array (for lookup), both written only by
+    # #populate_hierarchy_tree.
+    class Node(T)
+        getter table : Table::Lazy::Base(T)
+        property offsets : {Array(Int32), Array(Int32)} = {[] of Int32, [] of Int32}
+        @height : Int32
+        @width : Int32
+        @children : Array(RootedTree(Node(T), {Int32, Int32})?)
+
+        def initialize(@table : Table::Lazy::Base(T), grid : Bool)
+            @height, @width = grid ? {@table.size[0], @table.size[1]} : {0, 0}
+            @children = Array(RootedTree(Node(T), {Int32, Int32})?).new(@height * @width, nil)
+        end
+
+        # The subtree at this grid cell; nil outside the grid (both axes checked: map_index's padded slots have
+        # row == height or col == width, which as a flat index would alias the next row's first cell) or where none is
+        def child(row : Int32, col : Int32) : RootedTree(Node(T), {Int32, Int32})?
+            return nil unless 0 <= row < @height && 0 <= col < @width
+            @children[row * @width + col]
+        end
+
+        def child(cell : {Int32, Int32}) : RootedTree(Node(T), {Int32, Int32})?
+            child(cell[0], cell[1])
+        end
+
+        protected def set_child(row : Int32, col : Int32, subtree : RootedTree(Node(T), {Int32, Int32})) : Nil
+            assert(0 <= row < @height && 0 <= col < @width) # a cell outside the grid would alias a neighbour
+            @children[row * @width + col] = subtree # one-list: a Node's grid of sub-trees, no widget's list
+        end
+    end
+
+    @tree : Nil | RootedTree(Node(T),{Int32,Int32})
+    @content : Int32 = Table::Lazy::Token.mint
+    # The columns it lays out - its rows, columns and aggregates (#parse_fieldlist): what it can show
+    @laid_out = Set(Int32).new
+    # The table it lays out
+    getter parent : Table::Lazy::Raw::Base(T)
     def initialize(@parent : Table::Lazy::Raw::Base(T), @fields : Table::Lazy::Raw::Base(V))
-        @version = nil
         @tree = nil
         # dummy initializers follow
-        @offsets = {} of Table::Lazy::Base(T)=>{Array(Int32),Array(Int32)} # table => {offsets_height, offsets_width}
         # the following three get calculated by #parse_fieldlist
         @row_headers = Array(Array({column: Int32, sort_asc?: Bool})).new # [level][index]
         @col_headers = Array(Array({column: Int32, sort_asc?: Bool})).new # [level][index]
@@ -597,7 +609,7 @@ class Table::Lazy::Pivot::Hierarchic(T,U,V) < Table::Lazy::Raw::Base(T)
     end
     def size : Index
         update
-        offsets = @offsets[@tree.not_nil!.value]
+        offsets = @tree.not_nil!.value.offsets
         [offsets[0][-1], offsets[1][-1]]
     end
     def []?(index : Index) : T|Nil
@@ -622,7 +634,7 @@ class Table::Lazy::Pivot::Hierarchic(T,U,V) < Table::Lazy::Raw::Base(T)
     def []=(index : Index, value : T) : Index
         update
         if self[index].is_a?(ReferenceCell) != value.is_a?(ReferenceCell)
-            raise ConditionsNotMet.new("Can only assign Reference to Reference")
+            raise ConditionsNotMet.new(REFERENCE_MISMATCH)
         end
         clusters = get_clusters(index) # column index wrt. @parent (e.g. VT or Memory)
         begin
@@ -633,13 +645,13 @@ class Table::Lazy::Pivot::Hierarchic(T,U,V) < Table::Lazy::Raw::Base(T)
             index3 = multiassign_end # coming directly from @parent, from the last individual assignment (#[]=)
         end
         if index3
-            clusters2 = get_parent_clusters(index3[0]) # the real cluster of the last individual assignment
+            clusters2 = get_parent_clusters(index3[0], @parent.raw_parent) # the real cluster of the last individual assignment (raw frame: it may have left a filter)
             clusters2.select! {|k,_| clusters.has_key?(k)} # we keep the real cluster values, but only for the initial columns
             index4 = get_index(clusters2, tables.size) # TODO(pivot): level argument unverified (tables.size vs @row_headers.size+1); common paths are spec-covered — see get_index
             offset4 = get_aggregate_offset(index)
             (0..1).map {|i| (index4[i]+offset4[i]).as(Int32)} # return new position
         else
-            @version = nil # force update, esp. for case where Persistency stays unchanged but we mixed up our caches
+            rebuild! # esp. for case where Persistency stays unchanged but we mixed up our caches
             index
         end
     end
@@ -668,7 +680,7 @@ class Table::Lazy::Pivot::Hierarchic(T,U,V) < Table::Lazy::Raw::Base(T)
                 # globally add record, e.g. also to empty table
                 index2 = @parent.hyperplane_add(0) # index wrt. @parent
                 # BTW: if there is no field, then also Hierarchic will still be empty
-                clusters = get_parent_clusters(index2[0])
+                clusters = get_parent_clusters(index2[0], @parent)
                 get_index(clusters, @row_headers.size+1) # we assume to have @aggregate
             when Assignability::Directly
                 # directly editable cell (i.e. there is "something" available) -> cloning the cell, showing up as a sibling to `index`
@@ -690,17 +702,18 @@ class Table::Lazy::Pivot::Hierarchic(T,U,V) < Table::Lazy::Raw::Base(T)
                 candidates = nil
                 if is_header # -> we only clone the clusters
                     new_values = clusters.map {|k,v| {k,v[0]}}.to_h # get rid of rank
+                    # a new group is new over ALL records, those a filter hides included (a filter changes the perspective,
+                    # not what the gesture writes)
+                    own = parent_index[1]
                     if value.is_a?(Interface::Referenceable)
                         # so the existing cell is a reference cell header (three preconditions)
                         # we create a clone that's fulfilling it's constraints _and_ is unique; if not possible: create a new reference tag
-                        siblings = get_siblings(index) # if we define `siblings` in #hyperplane_add below, VT takes care for creating the proper hyperplane(s)
-                        candidates = value.each_defined_fulfilling.to_a - siblings
+                        # the siblings: this column's values on every record in the header's outer groups (VT takes care for creating the proper hyperplane(s))
+                        candidates = value.each_defined_fulfilling.to_a - raw_values(own, clusters.reject(own))
                     else
                         if !parent_table.hyperplane_is_rank(1, parent_index) # if not rank, _we_ need to make unique
                             pat = /\A~new_value_(\d\d\d)/ # TODO(pivot): this matching is currently rather cheap
-                            val = (0...parent_table.size[0]).map do |i|
-                                parent_table[[i,parent_index[1]]].to_s
-                            end.select {|el| el =~ pat}.max? || "~new_value_000"
+                            val = raw_values(own, {} of Int32 => {T, Int32?}).map(&.to_s).select {|el| el =~ pat}.max? || "~new_value_000"
                             value_new = val.succ
                             new_values[parent_index[1]] = value_new
                             clusters[parent_index[1]] = {value_new, nil} # dummy rank
@@ -709,41 +722,26 @@ class Table::Lazy::Pivot::Hierarchic(T,U,V) < Table::Lazy::Raw::Base(T)
                 else # no header -> we clone _all_ values from the @parent table
                     new_values = values
                 end
-                # now we're prepared: we first make the hyperplane_add, then fill the new hyperplane with the proper values
                 new_values.reject! {|k,v| v==NilRecord} # for #hyperplane_add we do not try to assign these
-                index2 = parent_table.hyperplane_add(0, parent_index, clusters: new_values, candidates: candidates) # clusters and candidates are handed over for information; no guarantee that it is used...
-                if candidates.nil?
-                    multiassign_begin
-                    new_values.each do |i,value|
-                        parent_table[[index2[0],i]] = value # ... hence we assign ourselves
-                    end
-                    multiassign_end
-                else
-                    clusters[parent_index[1]] = {parent_table[index2], nil} # dummy rank
-                end
+                index2 = parent_table.hyperplane_add(0, parent_index, clusters: new_values, candidates: candidates) # the table assigns the clusters (the cluster contract, Lazy::Base#hyperplane_add)
+                clusters[parent_index[1]] = {parent_table[index2], nil} if candidates # the header value the VT picked, to find the record by (dummy rank)
                 # at the end we need to find the proper index of this hyperplane in the updated Hierarchic
                 index3 = get_index(clusters, tables.size) # TODO(pivot): level argument unverified for the sibling/candidates case (tables.size vs @row_headers.size+1); common paths are spec-covered — see get_index
                 offset3 = get_aggregate_offset(index)
                 (0..1).map {|i| (index3[i]+offset3[i]).as(Int32)} # new Index
             when Assignability::Indirectly
-                # empty cell -> creating a new one, at position `index` (or nearby)
+                # empty cell -> creating a new one, at position `index` (or nearby): the table assigns the clicked
+                # position's clusters (no record yet where a cluster is NilRecord: not assigned, as above); a refusal
+                # (a value of a record reached through a reference that does not exist) raises there, nothing added
                 clusters = get_clusters(index)
-                index2 = @parent.hyperplane_add(0) # index wrt. @parent; attention: this is neglecting any potential `index` information wrt. (non-existing) Aggregate
-                table2 = Table::Lazy::Raw::Reduced(T).new(@parent, 0, [index2[0]]) # scratch Reduced table, only to reuse #cluster_according_to
-                begin
-                    cluster_according_to(table2, clusters)
-                rescue ex : ConditionsNotMet
-                    @parent.hyperplane_remove(0, index2) # undo
-                    raise(ConditionsNotMet.new("Adding not possible, cannot properly assign clusters")) # passing on
-                ensure
-                end
+                index2 = @parent.hyperplane_add(0, clusters: clusters.transform_values(&.[0]).reject {|k,v| v==NilRecord})
                 # `clusters` (the values at the clicked position) locate the new
                 # record in a row-hierarchy pivot (non-Kanban). For a column pivot
                 # (Kanban: a field on the column axis — e.g. state pivoted across
                 # columns) the column-axis header values are NOT in `clusters`; they
                 # only exist on the freshly created row, so read the full header set
                 # back from the parent:
-                clusters2 = get_parent_clusters(index2[0])
+                clusters2 = get_parent_clusters(index2[0], @parent)
                 # Merge into one complete header coordinate that get_index can resolve
                 # in either layout; the clicked values (v1) win on conflict. Both paths
                 # are exercised by the Kanban / non-Kanban specs (spec/table/pivot_spec
@@ -762,7 +760,7 @@ class Table::Lazy::Pivot::Hierarchic(T,U,V) < Table::Lazy::Raw::Base(T)
             else # nil, `Assignability::Indirectly`, `Assignability::Not` or `Assignability::Drilldown`
                 # globally add field
                 index2 = @parent.hyperplane_add(1, **args) # index wrt. @parent
-                clusters = get_parent_clusters(index2[0])
+                clusters = get_parent_clusters(index2[0], @parent.raw_parent)
                 get_index(clusters, @row_headers.size+1) # we assume to have @aggregate
             end
         else
@@ -880,15 +878,6 @@ class Table::Lazy::Pivot::Hierarchic(T,U,V) < Table::Lazy::Raw::Base(T)
         update
         map_index(index)[3]
     end
-    protected def get_siblings(index : Index) : Array(T)
-        update
-        table, index2 = map_index(index)
-        if table.is_a?(Simple)
-            table.get_siblings(index2)
-        else
-            [] of T
-        end
-    end
     protected def get_clusters(index : Index) : Hash(Int32, {T, Int32?})
         res = Hash(Int32, {T, Int32?}).new
         _, _, tables = map_index(index) # Array({Simple(T,U)|Aggregate(T),Index})
@@ -910,37 +899,57 @@ class Table::Lazy::Pivot::Hierarchic(T,U,V) < Table::Lazy::Raw::Base(T)
     protected def map_hyperplane(dimension : Int32, index : Index) : {Table::Lazy::Raw::Base(T),Int32,Index}|Nil
         assert(false) # we define #hyperplane_{add|remove|move} on our own
     end
-    # The version of its inputs - derives nothing of its own (a stale pivot rebuilds on its next DATA read, once, under
-    # exactly this version); it syncs the Fieldlist (and through it, when stale, the VirtualTable root) and the
-    # Configurator, as any read does.
+    # ITS CONTENT TOKEN - what a pending cell cut's stamp holds: it moves when the pivot decides to rebuild, or when a
+    # parent's move it keeps its tree across changed a column it lays out; a column it does not (one the field list
+    # holds as Unused) leaves it. Reading it decides (Table::Lazy::Gate), never rebuilds: a stale pivot rebuilds on
+    # its next DATA read, once, under the tokens already minted.
     def version : Int32
-        inputs_version
+        decide
+        @content
     end
 
-    private def inputs_version : Int32
-        @parent.version + @fields.version
+    private def decide : Nil
+        return if is_multiassign?
+        kept = gate_keeps?(@parent, 0) { |moved| shown_moved(moved) } & gate_keeps?(@fields, 1) { |moved| shown_moved(moved) }
+        rebuild! unless kept # `&`: both parents looked at
+    end
+
+    # A kept move that changed a column it lays out: what it shows moved
+    private def shown_moved(moved : Set(Int32)) : Nil
+        @content = Table::Lazy::Token.mint if moved.intersects?(@laid_out)
+    end
+
+    # A rebuild decided (or forced): a new token now, the tree on the next data read
+    private def rebuild! : Nil
+        gate_force!
+        @content = Table::Lazy::Token.mint
     end
     # Instrumentation: how many times the full hierarchy (tree + offsets + projections) was rebuilt.
     # A rebuild is O(rows); a stable version must not produce one.
     class_property rebuild_count : Int64 = 0_i64
+    # The same, for this pivot alone - a spec's probe that a neighbour's rebuild cannot pollute.
+    getter builds = 0
 
     private def update # the update mechanism, should be called at the beginning in every method that gets/sets some data
-        version = inputs_version
-        if !is_multiassign? && (version != @version)
-            Hierarchic.rebuild_count += 1
+        decide
+        return unless gate_pending?
+        Hierarchic.rebuild_count += 1
+        @builds += 1
+        gate_derive do
             @constrained_references.clear
             parse_fieldlist
             # first, construct hierarchy tree top-down
             root = Simple(T,U).new(@parent, Hash(Int32,Int32).new, @row_headers[0], @col_headers[0]) # never empty
-            @tree = RootedTree(Table::Lazy::Base(T),{Int32,Int32}).new(root)
-            populate_hierarchy_tree(@tree.not_nil!, 1, Hash(Int32,Int32).new)
+            @tree = RootedTree(Node(T),{Int32,Int32}).new(Node(T).new(root, grid: true))
+            populate_hierarchy_tree(@tree.not_nil!, 1, Hash(Int32,Int32).new, leaf_projection)
             # second, calculate sizes and offsets bottom-up
             calc_offsets
             # finally, we calculate the flat projections (again top-down)
             calc_projections
             # later, #map_index can calculate the index top-down again
-            @version = version
         end
+        gate_saw(@parent, 0)
+        gate_saw(@fields, 1)
     end
     private def parse_fieldlist
         @row_headers.clear # [level][index] => {column_index,sort_asc?}
@@ -951,7 +960,7 @@ class Table::Lazy::Pivot::Hierarchic(T,U,V) < Table::Lazy::Raw::Base(T)
         (0...@fields.size[0]).each do |i|
             container = nil
             level = @fields[[i,FieldlistColumns::Level.value]].as(Int64)
-            case @fields[[i,FieldlistColumns::PivotClass.value]]
+            case @fields[[i,FieldlistColumns::Class.value]]
             when Classes::Row.value
                 container = @row_headers
             when Classes::Column.value
@@ -970,7 +979,7 @@ class Table::Lazy::Pivot::Hierarchic(T,U,V) < Table::Lazy::Raw::Base(T)
                 while container.size <= level
                     container << Array({column: Int32, sort_asc?: Bool}).new # one more
                 end
-                sort_asc = @fields[[i,FieldlistColumns::IsRowColSortAsc.value]]
+                sort_asc = @fields[[i,FieldlistColumns::SortAscending.value]]
                 case sort_asc
                 when Bool
                 when Int32
@@ -988,42 +997,52 @@ class Table::Lazy::Pivot::Hierarchic(T,U,V) < Table::Lazy::Raw::Base(T)
             container << [] of {column: Int32, sort_asc?: Bool}
         end
         assert(@row_headers.size == @col_headers.size)
+        @laid_out = (@row_headers + @col_headers).flatten.map(&.[:column]).concat(@aggregates.flatten).to_set
     end
-    private def populate_hierarchy_tree(tree : RootedTree(Table::Lazy::Base(T),{Int32,Int32}), level : Int32, constraints : Hash(Int32,Int32))
-        table = tree.value.as(Simple(T,U))
+    # `leaf`: what every leaf's Aggregate shares (#leaf_projection) - worked out once per rebuild, not once per leaf
+    private def populate_hierarchy_tree(tree : RootedTree(Node(T),{Int32,Int32}), level : Int32, constraints : Hash(Int32,Int32), leaf : {Array(Int32), Array(Array(Int32))})
+        table = tree.value.table.as(Simple(T,U))
         if level <= @row_headers.size # works since we ensured @row_headers.size == @col_headers.size
+            ch, rh = table.size_headers # the header band: an intersection cell lies below and right of it
             table.rows.each do |row| # row is a Set(Index)
-                row.each do |cell| # cell is an Index
+                row.each do |cell| # cell is an Index, in bounds (a cell of the Simple's own grid)
                     # we populate @tree only where there is at least one row, i.e. some Aggregates or even Simples can be missing (sparse!)
-                    if !table.in_header_bounds?(cell) # we only recurse on intersections (i.e. not header cells)
+                    if cell[0] >= ch && cell[1] >= rh # we only recurse on intersections (i.e. not header cells)
                         subtable = table.get_table(cell).not_nil!
-                        constraints_local = constraints.dup
                         # convert subtable into pivot:
                         if level < @row_headers.size
                             # Pivot::Simple at the inner nodes
+                            constraints_local = constraints.dup
                             table.get_clusters(cell).each do |col, value_rank| # constrain, if necessary (but excl. current cell)
                                 rank = value_rank[1]
                                 constraints_local[col] = rank if rank
                             end
                             subtable = Simple(T,U).new(subtable, constraints_local, @row_headers[level], @col_headers[level]) # Simple doesn't modify constraints, no need to #dup
+                            populate_hierarchy_tree(add_child(tree, cell, subtable, grid: true), level+1, constraints_local, leaf)
                         else
                             # Aggregate at the leaves
-                            subtable = create_reduced_aggregate(subtable)
+                            add_child(tree, cell, Aggregate(T).new(Table::Lazy::Raw::Reduced(T).new(subtable, 1, leaf[0]), leaf[1]), grid: false)
                         end
-                        # make a tree and connect
-                        subtree = RootedTree(Table::Lazy::Base(T),{Int32,Int32}).new(subtable)
-                        tree.add_subtree({cell[0],cell[1]}, subtree)
-                        populate_hierarchy_tree(subtree, level+1, constraints_local) if level < @row_headers.size
                     end
                 end
             end
         end
     end
-    private def create_reduced_aggregate(table : Table::Lazy::Raw::Base(T)) : Table::Lazy::Base(T)
+    # A sub-table made a child of `tree` at `cell`: its node, held both ways (Node's doc)
+    private def add_child(tree : RootedTree(Node(T),{Int32,Int32}), cell : Index, table : Table::Lazy::Base(T), grid : Bool) : RootedTree(Node(T),{Int32,Int32})
+        subtree = RootedTree(Node(T),{Int32,Int32}).new(Node(T).new(table, grid: grid))
+        tree.add_subtree({cell[0],cell[1]}, subtree)
+        tree.value.set_child(cell[0], cell[1], subtree)
+        subtree
+    end
+    # What every leaf's Aggregate shares: the columns of @parent its Reduced keeps (all but the classification
+    # columns), and the aggregates' positions among them. Neither array is written after (Reduced and Aggregate
+    # only read them), so all the leaves of one rebuild hold the same two.
+    private def leaf_projection : {Array(Int32), Array(Array(Int32))}
         # first: remove classification columns
         row_headers_indices = @row_headers.flatten.map(&.[:column])
         col_headers_indices = @col_headers.flatten.map(&.[:column])
-        reduced_table = Table::Lazy::Raw::Reduced(T).new(table, 1, (0...@parent.size[1]).to_a - (row_headers_indices + col_headers_indices))
+        kept_columns = (0...@parent.size[1]).to_a - (row_headers_indices + col_headers_indices)
 
         # second: adjust aggregate indices accordingly
         # example:
@@ -1042,21 +1061,20 @@ class Table::Lazy::Pivot::Hierarchic(T,U,V) < Table::Lazy::Raw::Base(T)
         mapper = (0...num_cols).to_a.map_with_index {|el,i| el+flags[i]}
         aggregates = @aggregates.map {|row| row.map {|el| mapper[el] } }
 
-        Aggregate(T).new(reduced_table, aggregates)
+        {kept_columns, aggregates}
     end
     private def calc_offsets
         tree = @tree.not_nil!
-        @offsets.clear # table => {offsets_height, offsets_width}
         tree.dfs_up do |_,parenttree,level|
-            parent = parenttree.value # the corresponding Table
+            parent = parenttree.value.table # the corresponding Table
             height = {} of Int32=>Array(Int32) # row index => [height1, height2, ...]
             width = {} of Int32=>Array(Int32) # column index => [width1, width2, ...]
             parenttree.each do |index, childtree|
-                child = childtree.value # the corresponding Table
+                child = childtree.value.offsets # the child's, already set: dfs_up visits children first
                 height[index[0]] ||= Array(Int32).new
-                height[index[0]] << @offsets[child][0][-1] # must already be in the cache
+                height[index[0]] << child[0][-1]
                 width[index[1]] ||= Array(Int32).new
-                width[index[1]] << @offsets[child][1][-1] # dito
+                width[index[1]] << child[1][-1]
             end
             if height.size == 0 # leaf
                 s = parent.size
@@ -1070,11 +1088,11 @@ class Table::Lazy::Pivot::Hierarchic(T,U,V) < Table::Lazy::Raw::Base(T)
                 offsets_h = (0...parent.size[0]).map {|i| (height[i]? || [1]).max}.accumulate(0)
                 offsets_w = (0...parent.size[1]).map {|i| (width[i]? || [1]).max}.accumulate(0)
             end
-            @offsets[parent] = {offsets_h, offsets_w}
+            parenttree.value.offsets = {offsets_h, offsets_w}
         end
     end
     private def calc_projections
-        offsets = @offsets[@tree.not_nil!.value]
+        offsets = @tree.not_nil!.value.offsets
         size = [offsets[0][-1], offsets[1][-1]] # we cannot call #size yet, so we calc ourselves
         # first, we calculate helper arrays info @projections
         @projections = {Array(Int32).new(size[0],-1), Array(Int32).new(size[1],-1)} # 0: vertical, 1: horizontal; then: priority of hyperplane to be shifted out
@@ -1085,13 +1103,13 @@ class Table::Lazy::Pivot::Hierarchic(T,U,V) < Table::Lazy::Raw::Base(T)
         cols = tokenize_projection(@projections[1], @row_headers.map(&.size))
         @scrollorder = {rows,cols}.map {|el| tokens_to_scrollorder(el)}
     end
-    private def calc_projections_recurse(tree : RootedTree(Table::Lazy::Base(T),{Int32,Int32}), external_index = {0,0}, level = 0)
-        # input: @tree = RootedTree(Table::Lazy::Base(T),{Int32,Int32}).new(root)
+    private def calc_projections_recurse(tree : RootedTree(Node(T),{Int32,Int32}), external_index = {0,0}, level = 0)
+        # input: @tree = RootedTree(Node(T),{Int32,Int32}).new(Node(T).new(root, ...)), its offsets set (#calc_offsets)
         # output: @projections = {Array(Int32).new(size[0],-1), Array(Int32).new(size[1],-1)} # 0: vertical, 1: horizontal
         # output will contain values >=0 for level related columns/rows, -1 for content related
-        table = tree.value
+        table = tree.value.table
         if table.is_a?(Simple(T,U)) # we're just interested in header cells
-            offsets_h, offsets_w = @offsets[table]
+            offsets_h, offsets_w = tree.value.offsets
             ch, rh = table.size_headers
             ch.times {|i| @projections[0][external_index[0]+i] = level} # the flat row priorities
             rh.times {|i| @projections[1][external_index[1]+i] = level} # the flat column priorities
@@ -1154,8 +1172,9 @@ class Table::Lazy::Pivot::Hierarchic(T,U,V) < Table::Lazy::Raw::Base(T)
         tree = @tree.not_nil!
         bounding = {[0,0], [0,0]} # since we have at least one Simple, only [0] here is important ([1] will be calculated further down)
         while true
-            table = tree.value
-            offsets_h, offsets_w = @offsets[table]
+            table = tree.value.table
+            offsets = tree.value.offsets
+            offsets_h, offsets_w = offsets
             row_raw = offsets_h.bsearch_index {|el,i| el>index[0]}
             col_raw = offsets_w.bsearch_index {|el,i| el>index[1]}
             row = (row_raw || offsets_h.size) - 1 # we limit by size (just outside boundary), used for padding in Simple
@@ -1165,11 +1184,11 @@ class Table::Lazy::Pivot::Hierarchic(T,U,V) < Table::Lazy::Raw::Base(T)
                     # now we dive into the next level for bounding calculation
                     padding = {col_raw.nil?, row_raw.nil?} # beware order (swapped)
                     if !padding[0] && !padding[1]
-                        2.times {|i| bounding[1][i] = bounding[0][i] + @offsets[table][i][i==0 ? row+1 : col+1] - 1}
+                        2.times {|i| bounding[1][i] = bounding[0][i] + offsets[i][i==0 ? row+1 : col+1] - 1}
                     end
                     2.times do |i|
                         if !padding[i]
-                            bounding[0][i] += @offsets[table][i][i==0 ? row : col]
+                            bounding[0][i] += offsets[i][i==0 ? row : col]
                         end
                     end
                 else # we are a header, there will be no child in the tree
@@ -1177,12 +1196,12 @@ class Table::Lazy::Pivot::Hierarchic(T,U,V) < Table::Lazy::Raw::Base(T)
                     clusters = table.get_clusters([row,col])
                     bound1 = table.get_index(clusters, true, true) # leaf, get_min (incl.)
                     bound2 = table.get_index(clusters, true, false) # leaf, get_max (excl.)
-                    2.times {|i| bounding[1][i] = bounding[0][i] + @offsets[table][i][bound2[i]] - 1}
-                    2.times {|i| bounding[0][i] += @offsets[table][i][bound1[i]]}
+                    2.times {|i| bounding[1][i] = bounding[0][i] + offsets[i][bound2[i]] - 1}
+                    2.times {|i| bounding[0][i] += offsets[i][bound1[i]]}
                 end
             end
             tables << {table, [row,col]}
-            break if !(subtree = tree[{row,col}]?)
+            break if !(subtree = tree.value.child(row, col))
             tree = subtree
             index = {index[0]-offsets_h[row], index[1]-offsets_w[col]}
             level += 1
@@ -1199,15 +1218,15 @@ class Table::Lazy::Pivot::Hierarchic(T,U,V) < Table::Lazy::Raw::Base(T)
         table = nil
         while !tree.nil?
             level -= 1
-            table = tree.value.not_nil!
+            table = tree.value.table
             if table.is_a?(Simple)
                 is_leaf = (level<=0)
                 local_index = table.get_index(clusters, is_leaf)
                 local_index = {Int32,Int32}.from(local_index)
-                offsets_h, offsets_w = @offsets[table]
+                offsets_h, offsets_w = tree.value.offsets
                 index[0] += offsets_h[local_index[0]]
                 index[1] += offsets_w[local_index[1]]
-                tree = tree[local_index]?
+                tree = tree.value.child(local_index)
             else
                 break
             end
@@ -1235,24 +1254,26 @@ class Table::Lazy::Pivot::Hierarchic(T,U,V) < Table::Lazy::Raw::Base(T)
         end
         res
     end
-    private def get_parent_clusters(row_index : Int32) : Hash(Int32, {T, Int32?})
-        # `row_index` is in the RAW VT's frame (it came from multiassign_end or
-        # hyperplane_add). If @parent is a filter wrapper (size < raw size),
-        # some rows — including new additions or rows moved out of the filter —
-        # are legitimately not in @parent's frame. Reading from
-        # @parent.raw_parent bypasses the filter so cluster values are readable
-        # regardless. Default implementation of `raw_parent` returns self, so
-        # this is a no-op for unfiltered pivots.
-        raw = @parent.raw_parent
+    # The header clusters of `table`'s row `row_index` - the caller names the frame the row is in: @parent for a record
+    # hyperplane_add returned (a Filtered shows the record it adds, in its own frame), @parent.raw_parent for a raw-frame
+    # row (multiassign_end's, a field add's; a written record may have left a filter). raw_parent is the table itself
+    # when no filter wraps it.
+    private def get_parent_clusters(row_index : Int32, table : Table::Lazy::Raw::Base(T)) : Hash(Int32, {T, Int32?})
         res = Hash(Int32, {T, Int32?}).new
         [@row_headers, @col_headers].each do |container|
             container.flatten.each do |tup| # {column: Int32, sort_asc?: Bool}
                 col_index = tup[:column]
                 index = [row_index, col_index]
-                res[col_index] = {raw[index]?, raw.hyperplane_get_rank(1, index)}
+                res[col_index] = {table[index]?, table.hyperplane_get_rank(1, index)}
             end
         end
         res
+    end
+    # The values of `column` on every record whose `outer` clusters hold (== : a ReferenceCell by rank, NilRecord by
+    # itself) - over @parent.raw_parent, those a filter hides included
+    private def raw_values(column : Int32, outer : Hash(Int32, {T, Int32?})) : Array(T)
+        raw = @parent.raw_parent
+        (0...raw.size[0]).select { |row| outer.all? { |k, v| raw[[row, k]]? == v[0] } }.map { |row| raw[[row, column]]? }
     end
     private def cluster_according_to(table : Table::Lazy::Raw::Base(T), clusters : Hash(Int32, {T, Int32?}))
         multiassign_begin
@@ -1278,14 +1299,8 @@ class Table::Lazy::Pivot::Hierarchic(T,U,V) < Table::Lazy::Raw::Base(T)
         assert(!parent_index.nil?)
         {parent_table, parent_index}
     end
-    protected def multiassign_begin # typically passed on to parent; root keeps track of multiassign_begin
+    protected def multiassign_begin # unlike a Wrapper's begin, update runs unconditionally: a pending derive runs even inside a multiassign
         update # sort of flushing the cache
         @parent.multiassign_begin
-    end
-    protected def multiassign_end : Index?
-        @parent.multiassign_end
-    end
-    protected def is_multiassign? : Bool # if locked, #update should not be called (for all non-root tables)
-        @parent.is_multiassign?
     end
 end

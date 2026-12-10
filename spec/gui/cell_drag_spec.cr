@@ -1,3 +1,5 @@
+require "spec"
+require "../../spec/spec_helper"
 require "./support/embrace_ui"
 
 # DRAGGING A GRID CELL (a perspective's cell move): the record takes the clusters of the cell it is

@@ -1,7 +1,7 @@
 require "spec"
 require "../../spec/spec_helper"
 require "../../src/gui/embrace"
-require "../../src/debug-helper"
+require "../support/table_helpers"
 require "../../src/constants"
 require "crexcel"
 require "xlsx-parser"
@@ -184,6 +184,13 @@ describe "file lifecycle atomicity" do
     app.shapes.size.should eq(2)
 
     File.delete?(good)
+  end
+
+  it "T5: with no file, Save is greyed and its Ctrl+S takes nothing (a greyed item's shortcut does not act)" do
+    app = make_app
+    app.filename.should be_nil # the regime: nothing to save to
+    fire_shortcut(app, SF::Keyboard::Key::S).should be_false
+    app.find("mi_file_save").not_nil!.acts?.should be_false
   end
 
   it "T4: after a failed load, the real Ctrl+S shortcut keeps the good file (kill chain, end-to-end)" do

@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
 require "json"
-require "./constants"
+require "crymble-ui/core/assert" # the one assert: crymble-ui's, raising CrymbleUI::InvariantViolation
 
 struct StaticArray(T, N)
     include JSON::Serializable
@@ -79,39 +79,6 @@ class Array(T)
             size <=> other.size
         {% end %}
     end
-    # make a big string, columns with proper sizes and right justified
-    # works on rectangular 2-dim arrays of Strings
-    def to_s2
-        sep = " | "
-        res = self.transpose
-        colwidths = res.map {|col| col.map {|el| el.to_s.size}.max }
-        sep = "-" * (colwidths.sum + sep.size*(colwidths.size-1))
-        res = res.map_with_index {|col,i| col.map {|el| el.to_s.rjust(colwidths[i])} }
-        res = res.transpose
-        sep+"\n" + res.map {|row| row.join(" | ")}.join("\n") + "\n"+sep
-    end
-    def disambiguate # for T=String
-        a = map(&.sub(/__.*/,""))
-        hist = Hash(String,Int32).new
-        a.each do |el|
-            hist[el] ||= 0
-            hist[el] += 1
-        end
-        hist.select! {|_,v| v>1}
-        a = a.reverse.map do |el|
-            c = hist[el]?
-            if c
-                hist[el] -= 1
-                "#{el}__#{c}"
-            else
-                el
-            end
-        end .reverse
-    end
-    def disambiguate! # for T=String
-        a = disambiguate
-        map_with_index! {|_,i| a[i]}
-    end
 end
 
 # define default constructors (i.e. w/o arguments)
@@ -123,20 +90,6 @@ end
 struct Int64
     def self.new : self
         self.new(0)
-    end
-end
-
-# statically build k-dim Array types, e.g.
-# Array.maketype(Int32, 3) # -> Array(Array(Array(Int32)))
-class Array(T)
-    macro maketype(type, dim)
-        {% for i in (1..dim) %}
-            Array(
-        {% end %}
-            {{ type }}
-        {% for i in (1..dim) %}
-            )
-        {% end %}
     end
 end
 
@@ -191,74 +144,6 @@ module Iterator(T)
     end
 end
 
-ERROR_CODEFILE = "generated-errorcodes.txt" # only used for release builds
-{% if flag?(:release) %}
-    {% if flag?(:win32) %}
-        {% system("cmd.exe /c echo file, line > #{ERROR_CODEFILE}") %}
-    {% else %}
-        {% system("echo code, file, line > #{ERROR_CODEFILE}") %}
-    {% end%}
-{% end %}
-# `*rest` swallows any extra positional argument and makes f/l KEYWORD-ONLY. Both matter because
-# crymble-ui defines its own top-level `assert(condition, "message")`
-# (lib/crymble-ui/src/core/assert.cr) and the two macros compete for every call site. With the old
-# `assert(invariant, f = __FILE__, l = __LINE__)`, a crymble-ui MESSAGE bound to `f` and was echoed
-# into the error-code file below — so any shell metacharacter in a message (e.g. the "(" in
-# layer_renderer's "(h - background capture purity)") failed the shell and killed EVERY --release
-# build of core. Now nothing but __FILE__ can ever reach that echo.
-# Two rejected spellings, both verified: a plain `message = nil` positional makes this signature
-# IDENTICAL to crymble-ui's, so the later definition wins and core's own asserts silently lose their
-# error codes; a bare `*` separator makes the macro require two positional arguments, which breaks
-# every one of core's 1-argument asserts outright.
-macro assert(invariant, *rest, f = __FILE__, l = __LINE__)
-    {% if flag?(:release) %}
-        # the only way to have "static" compile time variables:
-        {% counter = read_file(ERROR_CODEFILE).lines.size %}
-        {% if flag?(:win32) %}
-            {% system("cmd.exe /c echo #{counter}, #{f}, #{l} >> #{ERROR_CODEFILE}") %}
-        {% else %}
-            {% system("echo #{counter}, #{f}, #{l} >> #{ERROR_CODEFILE}") %}
-        {% end%}
-        # see https://forum.crystal-lang.org/t/run-time-assertions-and-type-reductions/4694
-        # needs to be a macro, method doesn't do compile time type reductions
-        # compile time "if" is necessary...
-        {% if invariant %}
-            if {{invariant}} # see https://github.com/crystal-lang/crystal/issues/13209
-            else
-                raise("error code # {{counter}} @ build version #{Constant::BuildVersion}")
-            end
-        {% else %}
-            raise("error code # {{counter}} @ build version #{Constant::BuildVersion}")
-        {% end %}
-    {% else %}
-        {% if invariant %}
-            if {{invariant}} # see https://github.com/crystal-lang/crystal/issues/13209
-            else
-                {% if rest.size > 0 && rest[0] %}
-                    raise("runtime_assert @" + {{f}} + ":{{l}}: " + {{rest[0]}})
-                {% else %}
-                    raise("runtime_assert @" + {{f}} + ":{{l}}")
-                {% end %}
-            end
-        {% else %}
-            {% if rest.size > 0 && rest[0] %}
-                raise("runtime_assert @" + {{f}} + ":{{l}}: " + {{rest[0]}})
-            {% else %}
-                raise("runtime_assert @" + {{f}} + ":{{l}}")
-            {% end %}
-        {% end %}
-    {% end %}
-end
-
-# see https://forum.crystal-lang.org/t/generic-compile-time-assertions/4690
-# use {% debug %} at end of macro for outputting substitution
-macro static_assert(invariant)
-    \{% raise("static_assert") if !{{invariant}} %}
-end
-
-# example:
-# static_assert(T.union_types.includes?(Bool))
-
 # e.g. pseudo_enum MyEnum, 0i64, 1, [A, B, C]
 macro pseudo_enum(name, init, step, values)
     {% for v, i in values %}
@@ -280,16 +165,5 @@ struct Set(T)
         to_a.sort do |x,y|
             block.call(x, y)
         end.to_set
-    end
-end
-
-
-struct Slice(T)
-    def self.from_hexstring(hex : String) : Bytes # counterpart to Slice(T)#hexstring
-        raise ArgumentError.new("Hex string must have even length") unless hex.size.even?
-        Bytes.new(hex.size // 2) do |i|
-            hex_byte = hex[2 * i, 2]
-            hex_byte.to_u8(16)
-        end
     end
 end

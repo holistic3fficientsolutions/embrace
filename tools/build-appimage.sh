@@ -38,7 +38,20 @@ source setup.sh
 
 # 2) Build the release binary. NOT --static: the C/SFML deps are bundled into the
 #    AppImage instead, and a fully static GUI binary is fragile on Linux anyway.
-shards build embrace --release --no-debug
+#    --emit=llvm-ir writes bin/embrace.ll beside it: the IR of THIS build, for the
+#    scan below (shards wants the `=` form).
+shards build embrace --release --no-debug --emit=llvm-ir
+
+# 2b) crymble-ui's x87 tail-jump scan (its README, "Build note"), before anything
+#     is packed: a binary with a tail jump into an x87-returning function must not
+#     ship. Then the positive control: crymble-ui's repro, built with the same
+#     compiler and flags, must hit - otherwise the scan is blind.
+SCAN=lib/crymble-ui/bin/crymble-x87-scan
+"$SCAN" bin/embrace bin/embrace.ll
+rm -rf "$TEMP/x87-control"
+mkdir -p "$TEMP/x87-control"
+crystal build --release --no-debug --emit llvm-ir "$("$SCAN" --control-source)" -o "$TEMP/x87-control/repro"
+"$SCAN" --control "$TEMP/x87-control/repro" "$TEMP/x87-control/repro.ll"
 
 # 3) Fetch linuxdeploy (assembles the AppDir) + appimagetool (packs it). Cached
 #    across local re-runs. linuxdeploy walks ldd, copies the dependency closure into

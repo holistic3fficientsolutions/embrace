@@ -26,8 +26,9 @@ abstract class Table::Lazy::Raw::Base(T) < Table::Lazy::Base(T)
     # Walks through any row-subsetting wrappers (e.g. Filter::Filtered) to
     # return the underlying unfiltered table. Default: returns self. Wrappers
     # whose size differs from their underlying raw source override this so
-    # consumers that receive raw-frame indices (e.g. Pivot::Hierarchic's
-    # post-write cluster reads) can read past the filtered size.
+    # consumers that receive raw-frame indices can read past the filtered size
+    # (Pivot::Hierarchic: multiassign_end's row, a field add's row, and a header
+    # Insert's values over every record).
     def raw_parent : Table::Lazy::Raw::Base(T)
         self
     end
@@ -36,6 +37,8 @@ end
 # class for supporting quick and easy k-dim slicing & iterating
 # slicing supports negative indices, also in ranges (similar to normal array indexing)
 class Table::Lazy::Raw::Sliced(T) < Table::Lazy::Raw::Base(T)
+    include Table::Lazy::Wrapper(T)
+    private def upstream : Table::Lazy::Base(T); @parent; end
     def initialize(@parent : Table::Lazy::Base(T), slice : Array)
         @slice = Array(Int32|Range(Int32,Int32)).new
         s = @parent.size
@@ -71,11 +74,6 @@ class Table::Lazy::Raw::Sliced(T) < Table::Lazy::Raw::Base(T)
         end
         s
     end
-    def version : Int32 # gets incremented for every #set; this is the trigger for updating caches
-        @parent.version
-    end
-    private def update # the update mechanism
-    end
     protected def map_cell(index : Index) : {Table::Lazy::Base(T),Index}
         index2 = Index.new
         j = 0
@@ -104,29 +102,23 @@ class Table::Lazy::Raw::Sliced(T) < Table::Lazy::Raw::Base(T)
         end
         {@parent, i, map_cell(index)[1]}
     end
-    protected def multiassign_begin # typically passed on to parent; root keeps track of multiassign_begin
-        update if !is_multiassign? # sort of flushing the cache
-        @parent.multiassign_begin
-    end
-    protected def multiassign_end
-        @parent.multiassign_end
-    end
-    protected def is_multiassign? : Bool # if multiassign is active, #update should not be called (for all non-root tables)
-        @parent.is_multiassign?
-    end
 end
 
 # class for arbitrary reduction (and/or permutation) of one given dimension
 class Table::Lazy::Raw::Reduced(T) < Table::Lazy::Raw::Base(T)
+    include Table::Lazy::Wrapper(T)
+    private def upstream : Table::Lazy::Base(T); @parent; end
     def initialize(@parent : Table::Lazy::Base(T), @dimension : Int32, @selection : Array(Int32))
     end
     def size : Index
         @parent.size.map_with_index {|el,i| i==@dimension ? @selection.size : el}
     end
-    def version : Int32 # gets incremented for every #set; this is the trigger for updating caches
-        @parent.version
+    # Its frame moves with its parent's; a row selection keeps its parent's columns, so it names theirs
+    def structure_version : Int32
+        @parent.structure_version
     end
-    private def update # the update mechanism
+    def changed_columns_since(seen : {Int32, Int32}) : Set(Int32)?
+        @dimension == 0 ? @parent.changed_columns_since(seen) : nil
     end
     protected def map_cell(index : Index) : {Table::Lazy::Base(T),Index}
         index2 = index.map_with_index {|el,i| i==@dimension ? @selection[el] : el}
@@ -135,125 +127,12 @@ class Table::Lazy::Raw::Reduced(T) < Table::Lazy::Raw::Base(T)
     protected def map_hyperplane(dimension : Int32, index : Index) : {Table::Lazy::Base(T),Int32,Index}|Nil
         {@parent, dimension, map_cell(index)[1]}
     end
-    protected def multiassign_begin # typically passed on to parent; root keeps track of multiassign_begin
-        update if !is_multiassign? # sort of flushing the cache
-        @parent.multiassign_begin
-    end
-    protected def multiassign_end
-        @parent.multiassign_end
-    end
-    protected def is_multiassign? : Bool # if multiassign is active, #update should not be called (for all non-root tables)
-        @parent.is_multiassign?
-    end
-end
-
-# partition-view: a Raw::Base for one key's selection inside a Partitioned owner.
-# Structurally mirrors Reduced, but reads its selection from the owner instead of storing it.
-class Table::Lazy::Raw::PartitionView(T) < Table::Lazy::Raw::Base(T)
-    def initialize(@parent : Table::Lazy::Base(T), @dimension : Int32, @owner : Partitioned(T), @key : T)
-    end
-    def size : Index
-        @parent.size.map_with_index {|el,i| i==@dimension ? @owner.get_selection(@key).size : el}
-    end
-    def version : Int32
-        @owner.version
-    end
-    private def update
-    end
-    protected def map_cell(index : Index) : {Table::Lazy::Base(T),Index}
-        sel = @owner.get_selection(@key)
-        index2 = index.map_with_index {|el,i| i==@dimension ? sel[el] : el}
-        {@parent, index2}
-    end
-    protected def map_hyperplane(dimension : Int32, index : Index) : {Table::Lazy::Base(T),Int32,Index}|Nil
-        {@parent, dimension, map_cell(index)[1]}
-    end
-    protected def multiassign_begin
-        update if !is_multiassign?
-        @parent.multiassign_begin
-    end
-    protected def multiassign_end
-        @parent.multiassign_end
-    end
-    protected def is_multiassign? : Bool
-        @parent.is_multiassign?
-    end
-end
-
-# value-based 1D partitioning of a parent table along one dimension.
-# Not a table subclass — acts as a factory for per-key PartitionView (or union-view via Reduced).
-# Performs one O(n) scan on first use (or after parent.version changes), grouping row indices
-# by the value of @key_column. Per-key views are O(1) to construct.
-class Table::Lazy::Raw::Partitioned(T)
-    @partitions : Hash(T, Array(Int32)) = Hash(T, Array(Int32)).new
-    @version : Int32? = nil
-    def initialize(@parent : Table::Lazy::Base(T), @dimension : Int32, @key_column : Int32)
-    end
-    def version : Int32
-        @parent.version
-    end
-    private def update
-        return if @version == @parent.version
-        @partitions = Hash(T, Array(Int32)).new
-        # The "key" lives at @key_column in the first axis orthogonal to @dimension.
-        # For a 2D table with @dimension=0 (scan rows), key is at column @key_column.
-        key_axis = orthogonal_dim
-        cell_index = Index.new(@parent.size.size, 0)
-        cell_index[key_axis] = @key_column
-        @parent.size[@dimension].times do |i|
-            cell_index[@dimension] = i
-            value = @parent[cell_index]?.as(T)
-            (@partitions[value] ||= Array(Int32).new) << i
-        end
-        @version = @parent.version
-    end
-    private def orthogonal_dim : Int32
-        @parent.size.size.times do |d|
-            return d if d != @dimension
-        end
-        assert(false)
-        0
-    end
-
-    def keys : Array(T)
-        update
-        @partitions.keys
-    end
-    def get_selection(key : T) : Array(Int32)
-        update
-        @partitions[key]? || ([] of Int32)
-    end
-    # Merged (sorted, deduped) selection across multiple keys. Preserves ascending row order.
-    # Linear-time: O(n + m) using a boolean mask, no sort.
-    def get_selection_union(keys : Array(T)) : Array(Int32)
-        update
-        n = @parent.size[@dimension]
-        keep = Array(Bool).new(n, false)
-        keys.each do |k|
-            if sel = @partitions[k]?
-                sel.each { |i| keep[i] = true }
-            end
-        end
-        result = Array(Int32).new
-        n.times { |i| result << i if keep[i] }
-        result
-    end
-    def view(key : T) : PartitionView(T)
-        update
-        PartitionView(T).new(@parent, @dimension, self, key)
-    end
-    # A union view across multiple keys is represented as a plain Reduced over the union selection.
-    def view_union(keys : Array(T)) : Table::Lazy::Raw::Reduced(T)
-        Table::Lazy::Raw::Reduced(T).new(@parent, @dimension, get_selection_union(keys))
-    end
-    def each_view(& : (T, PartitionView(T)) -> Nil) : Nil
-        update
-        @partitions.each_key { |k| yield k, view(k) }
-    end
 end
 
 # calculating a new table based on a given one; dimensions and sizes may differ arbitrarily
 class Table::Lazy::Raw::Derived(T) < Table::Lazy::Raw::Base(T)
+    include Table::Lazy::Wrapper(T)
+    private def upstream : Table::Lazy::Base(T); @parent; end
     @version : Int32?
     @derived : Table::Lazy::Base(T)?
     def initialize(@parent : Table::Lazy::Base(T), &@deriver : Table::Lazy::Base(T) -> Table::Lazy::Base(T))
@@ -271,11 +150,6 @@ class Table::Lazy::Raw::Derived(T) < Table::Lazy::Raw::Base(T)
     def []=(index : Index, value : T) : Index
         assert(false)
     end
-    # The version of its parent - derives nothing (a stale table re-derives on its next DATA read, under exactly this
-    # version).
-    def version : Int32
-        @parent.version
-    end
     private def update # the update mechanism, should be called at the beginning in every method that gets/sets some data
         if !is_multiassign? && (@version != @parent.version)
             @derived = @deriver.call(@parent)
@@ -288,22 +162,14 @@ class Table::Lazy::Raw::Derived(T) < Table::Lazy::Raw::Base(T)
     protected def map_hyperplane(dimension : Int32, index : Index) : {Table::Lazy::Base(T),Int32,Index}|Nil
         assert(false) # dummy method
     end
-    protected def multiassign_begin # typically passed on to parent; root keeps track of multiassign_begin
-        update if !is_multiassign? # sort of flushing the cache
-        @parent.multiassign_begin
-    end
-    protected def multiassign_end
-        @parent.multiassign_end
-    end
-    protected def is_multiassign? : Bool # if multiassign is active, #update should not be called (for all non-root tables)
-        @parent.is_multiassign?
-    end
 end
 
 # glueing two tables along a given dimension; number of dimensions does not change, but size increases
 # second table may have one dimension less, i.e. being just a hyperplane (e.g. adding a 1D column or row to a 2D table)
 # restriction: second table must be a Raw::Derived, otherwise the concept of slicing hyperplanes is not well defined on Raw level
 class Table::Lazy::Raw::Combined(T) < Table::Lazy::Raw::Base(T)
+    include Table::Lazy::Wrapper(T)
+    private def upstream : Table::Lazy::Base(T); @parent; end
     def initialize(@parent : Table::Lazy::Base(T), @dimension : Int32, @derived : Table::Lazy::Raw::Derived(T))
     end
     def size : Index
@@ -333,12 +199,6 @@ class Table::Lazy::Raw::Combined(T) < Table::Lazy::Raw::Base(T)
         else
             assert(false)
         end
-    end
-    def version : Int32
-        @parent.version
-    end
-    private def update # the update mechanism, should be called at the beginning in every method that gets/sets some data
-        # nothing to do
     end
     protected def map_cell(index : Index) : {Table::Lazy::Base(T),Index}
         case @parent.size.size - @derived.size.size
@@ -370,16 +230,6 @@ class Table::Lazy::Raw::Combined(T) < Table::Lazy::Raw::Base(T)
             assert(false)
         end
         {@parent, dimension, map_cell(index)[1]}
-    end
-    protected def multiassign_begin # typically passed on to parent; root keeps track of multiassign_begin
-        update if !is_multiassign? # sort of flushing the cache
-        @parent.multiassign_begin
-    end
-    protected def multiassign_end
-        @parent.multiassign_end
-    end
-    protected def is_multiassign? : Bool # if multiassign is active, #update should not be called (for all non-root tables)
-        @parent.is_multiassign?
     end
 end
 
@@ -431,7 +281,10 @@ class Table::Lazy::Raw::Memory(T) < Table::Lazy::Raw::Base(T)
         nil
     end
     def hyperplane_add(dimension : Int32, index=Index.new(size.size, -1), **args) : Index # append hyperplane globally (with nil values); need not necessarily show up in "self" table; must be overridden by root tables
-        # will always be appended / no move done here ("index" ignored)
+        # will always be appended / no move done here ("index" ignored); the clusters it is handed (column => value) are
+        # assigned at the new row - a queued add (in a multiassign) has no row yet
+        clusters = args[:clusters]?
+        assert(clusters.nil? || (dimension == 0 && !is_multiassign?))
         if is_multiassign?
             @multiassignments_hyperplane << {:add, dimension, nil, nil}
         else
@@ -451,7 +304,9 @@ class Table::Lazy::Raw::Memory(T) < Table::Lazy::Raw::Base(T)
             @version += 1
             @content, @size = content, size
         end
-        Index.new(self.size.size, 0).map_with_index {|_,i| i==dimension ? self.size[i]-1 : 0}
+        res = Index.new(self.size.size, 0).map_with_index {|_,i| i==dimension ? self.size[i]-1 : 0}
+        clusters.try &.each { |column, value| self[[res[0], column]] = value }
+        res
     end
     def hyperplane_remove(dimension : Int32, index : Index, **args) # remove hyperplane globally
         if is_multiassign?
@@ -606,6 +461,8 @@ end
 # index considers root cell as 0
 # depending if table has headers, the root cell can be given a proper name (e.g. "index"), or (if not) just 0
 class Table::Lazy::Raw::Indexed(T) < Table::Lazy::Raw::Base(T)
+    include Table::Lazy::Wrapper(T)
+    private def upstream : Table::Lazy::Base(T); @parent; end
     def initialize(@parent : Table::Lazy::Base(T), @dimension_not_indexed : Int32, @default_norm = 0)
         @multiassignments = Array({Index,Int64}).new
     end
@@ -654,11 +511,6 @@ class Table::Lazy::Raw::Indexed(T) < Table::Lazy::Raw::Base(T)
             super
         end
     end
-    def version : Int32 # gets incremented for every #set; this is the trigger for updating caches
-        @parent.version
-    end
-    private def update # the update mechanism
-    end
     protected def map_cell(index : Index) : {Table::Lazy::Base(T),Index}
         index2 = index.map_with_index {|el,i| i==@dimension_not_indexed ? el-1 : el}
         {@parent, index2}
@@ -674,6 +526,21 @@ class Table::Lazy::Raw::Indexed(T) < Table::Lazy::Raw::Base(T)
         assert(dimension != @dimension_not_indexed)
         {@parent, dimension, map_cell(index)[1]}
     end
+    # A hyperplane added, its index answered in this table's frame (the indexed dimension shifted, as map_cell
+    # shifts). A record added with clusters: one on its own column (the index) is a position - the new row is moved
+    # there after the add, as its []= does; the others go down to its parent in the parent's frame.
+    def hyperplane_add(dimension : Int32, index=Index.new(size.size, -1), **args) : Index
+        assert(dimension != @dimension_not_indexed)
+        to = map_cell(index)[1]
+        if clusters = args[:clusters]?
+            assert(dimension == 0 && @dimension_not_indexed == 1) # a cluster names a column
+            new = @parent.hyperplane_add(0, to, **args.merge(clusters: clusters.reject(0).transform_keys(&.pred)))
+            new = [(self[[new[0], 0]] = clusters[0])[0], new[1]] if clusters.has_key?(0) # rows are the parent's
+        else
+            new = @parent.hyperplane_add(dimension, to, **args)
+        end
+        new.map_with_index { |el, i| i == @dimension_not_indexed ? el + 1 : el }
+    end
     private def get_virtual_index(index : Index)
         axes = index.map_with_index {|el,i| (i==@dimension_not_indexed)||(el==0) ? nil : {i,el.to_i64}}.select{|el| !el.nil?}
         case axes.size
@@ -685,10 +552,6 @@ class Table::Lazy::Raw::Indexed(T) < Table::Lazy::Raw::Base(T)
             assert(false)
         end
     end
-    protected def multiassign_begin # typically passed on to parent; root keeps track of multiassign_begin
-        update if !is_multiassign? # sort of flushing the cache
-        @parent.multiassign_begin
-    end
     protected def multiassign_end : Index?
         index = @parent.multiassign_end # first, let e.g. Memory empty its buffer...
         if !is_multiassign? #  ... then we do the moves
@@ -698,42 +561,5 @@ class Table::Lazy::Raw::Indexed(T) < Table::Lazy::Raw::Base(T)
             end
         end
         index
-    end
-    protected def is_multiassign? : Bool # if multiassign is active, #update should not be called (for all non-root tables)
-        @parent.is_multiassign?
-    end
-end
-
-# class for arbitrary permutation of dimensions
-class Table::Lazy::Raw::Permuted(T) < Table::Lazy::Raw::Base(T)
-    def initialize(@parent : Table::Lazy::Base(T), @permutation : Array(Int32)|{Int32})
-        assert(!(@permutation.size != @parent.size.size))
-        assert(!(@permutation.to_a.uniq.size != @parent.size.size))
-    end
-    def size : Index
-        s = @parent.size
-        s.map_with_index {|_,i| s[@permutation[i]]}
-    end
-    def version : Int32 # gets incremented for every #set; this is the trigger for updating caches
-        @parent.version
-    end
-    private def update # the update mechanism
-    end
-    protected def map_cell(index : Index) : {Table::Lazy::Base(T),Index}
-        index2 = index.map_with_index {|_,i| index[@permutation[i]]}
-        {@parent, index2}
-    end
-    protected def map_hyperplane(dimension : Int32, index : Index) : {Table::Lazy::Base(T),Int32,Index}|Nil
-        {@parent, dimension, map_cell(index)[1]}
-    end
-    protected def multiassign_begin # typically passed on to parent; root keeps track of multiassign_begin
-        update if !is_multiassign? # sort of flushing the cache
-        @parent.multiassign_begin
-    end
-    protected def multiassign_end
-        @parent.multiassign_end
-    end
-    protected def is_multiassign? : Bool # if multiassign is active, #update should not be called (for all non-root tables)
-        @parent.is_multiassign?
     end
 end

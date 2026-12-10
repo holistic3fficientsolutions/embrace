@@ -7,6 +7,7 @@ require "./tree"
 require "./persistency"
 require "./table/base"
 require "./table/raw"
+require "./table/gate"
 require "./exception"
 require "./bidirhash"
 require "./constants"
@@ -186,16 +187,7 @@ class Configurator(T,U) # TODO(vtable): collapse this Configurator namespace int
     def toggle_select(node : Tree)
         update
         if is_selectable?(node)
-            @is_selected[node] = case @is_selected[node]
-            when true
-                false
-            when false
-                true
-            when Some
-                true
-            else
-                assert(false)
-            end
+            @is_selected[node] = @is_selected[node] != true # a partly selected table (Some) selects all
             dependable_select(node)
             @version += 1
         end
@@ -244,36 +236,25 @@ class Configurator(T,U) # TODO(vtable): collapse this Configurator namespace int
     def get_reference(node : Tree) : Tree?
         update
         level = @level[node]
-        if (level % 2 == 1) && (level > 1)
-            # field node (vs. table node) of second or later table
-            if node.edge_to_parent == node.parent.not_nil!.edge_to_parent
-                node.parent.not_nil!.parent.not_nil!
-            else
-                nil
-            end
-        else
-            nil
-        end
+        return nil unless (level % 2 == 1) && (level > 1) # a field node (vs. a table node) of a second or later table
+        parent = node.parent.not_nil!
+        parent.parent.not_nil! if node.edge_to_parent == parent.edge_to_parent # the field its table was reached through
     end
+    # The fully qualified name of a field or a table node, as the walk from the Shape's table writes it: each hop
+    # "<field> ►|◄ <table>", joined by ":", a field node's own name last - "Age", "Home ► Cities:Country",
+    # "Name ◄ Teams:Team"; a table node ends with the hop reaching it ("Home ► Cities", "Name ◄ Teams"), and the
+    # Shape's own table, reached by no hop, is its name ("People")
     def get_fqn(node : Tree) : String
-        # return fully qualified name
-        # format: field1->table2:field2<-table3:field3 (initial table name is omitted)
-        assert(@level[node] % 2 == 1) # we assume we only get called on fields
-        is_field = true
-        res = [] of String
-        while !node.nil?
-            if node != @tree
-                name = @display_name[node][1]
-                if !is_field
-                    is_incoming = @is_incoming[node]
-                    name = " #{is_incoming ? FieldAffixes::Right : FieldAffixes::Left} #{name}:"
-                end
-                res << name
-            end
-            is_field ^= true
-            node = node.parent
+        path = [] of Tree
+        while node != @tree
+            path.unshift(node)
+            node = node.parent.not_nil!
         end
-        res.reverse.join
+        return @display_name[@tree][1] if path.empty?
+        path.each_slice(2).join(":") do |hop| # a field, then the table it reaches (none after a field node's own)
+            name = @display_name[hop[0]][1]
+            hop[1]?.try { |table| "#{name} #{@is_incoming[table] ? FieldAffixes::Right : FieldAffixes::Left} #{@display_name[table][1]}" } || name
+        end
     end
     def run
         update
@@ -308,28 +289,19 @@ class Configurator(T,U) # TODO(vtable): collapse this Configurator namespace int
         @version
     end
     class_property rebuild_count : Int64 = 0_i64 # the tree rebuilt (a spec's probe, as VirtualTable's)
+    # The gate reads its key (meta_version_in names the context) without switching to the context: every cell read
+    # of the table built on this tree asks it, and only a rebuild reads the store.
     protected def update
-        if !@block_update
-            @persistency.with_context(@context) do
-                meta_version = @persistency.meta_version_in(@context) # the tree reads metadata only
-                if (@meta_version != meta_version) || @dirty
-                    @meta_version = meta_version # TODO(vtable): this reset may belong at the end of #update, not here — unverified
-                    @dirty = false # TODO(vtable): this reset may belong at the end of #update, not here — unverified
-                    Configurator.rebuild_count += 1
-                    update(@tree)
-                    update_caches
-                end
-            end
+        return if @block_update
+        meta_version = @persistency.meta_version_in(@context) # the tree reads metadata only
+        return unless (@meta_version != meta_version) || @dirty
+        @persistency.with_context(@context) do
+            @meta_version = meta_version # TODO(vtable): this reset may belong at the end of #update, not here — unverified
+            @dirty = false # TODO(vtable): this reset may belong at the end of #update, not here — unverified
+            Configurator.rebuild_count += 1
+            update(@tree)
+            update_caches
         end
-    end
-    protected def to_a # only for testing
-        update
-        arr = Array({Int32,String}).new
-        @tree.dfs_down do |_,node,level|
-            text = (level%2==0 ? "  " : "") + @display_name[node].join
-            arr << {level,text}
-        end
-        arr
     end
     protected def multiassign_begin
         @block_update = true
@@ -444,7 +416,12 @@ class Configurator(T,U) # TODO(vtable): collapse this Configurator namespace int
     end
 end
 
-struct ReferenceModifier(T,U)
+# ReferenceModifier and ReferenceConstrainer are CLASSES, and so must every includer of their Interface modules be.
+# ReferenceCell holds them through those module types; a module whose includers are generic structs may not have its
+# final size yet when the compiler folds instance_sizeof(ReferenceCell) (Reference#dup) - Crystal 1.22.1's defect,
+# crystal-lang/crystal PR #17609 (cf. #13688). Typed early, the fold is short and every ReferenceCell#dup loses its tail (the constrainer's column).
+# A module of class includers is a pointer at any typing order. The modules' `included` hook refuses a struct.
+class ReferenceModifier(T,U)
     include Interface::ReferenceModifier(U)
     def initialize(@vt : VirtualTable(T,U), @field_lid : FieldLID)
     end
@@ -453,11 +430,11 @@ struct ReferenceModifier(T,U)
     end
 end
 
-struct ReferenceConstrainer(T,U)
+class ReferenceConstrainer(T,U)
     include Interface::ReferenceConstrainer(U)
     def initialize(@vt : VirtualTable(T,U), @int_col : Int32)
     end
-    def constrain(constraints : Hash(Int32,Int32)) : {Array(Int32), Int32} # array of {column,rank} pairs -> {ordered rank indices, first breaking index}
+    def constrain(constraints : Hash(Int32,Int32)) : {Array(Int32), Int32}? # see Interface::ReferenceConstrainer
         @vt.constrain_reference(@int_col, constraints)
     end
 end
@@ -466,7 +443,6 @@ end
 # we assume that ReferenceCell(T) is (indirectly) part of T
 # U separately specifies the ReferenceCell(T)
 class VirtualTable(T, U) < Table::Lazy::Raw::Base(T)
-    @version : Int32? = nil
     private struct MyTree(T,U) # used for grouping; bookkeeping for Configurator related data
         property configurator : Configurator(T,U)
         property tables = BidirHash(Int32, Tree).new # for mapping; necessary e.g. for #join
@@ -496,7 +472,7 @@ class VirtualTable(T, U) < Table::Lazy::Raw::Base(T)
         @referencing = Hash(FieldLID, FieldLID).new # referencing=>referenced FieldLID
         @references = Hash(FieldLID, {BidirHash(RecordLID, Int32), Array(U)}?).new # (referenced) FieldLID => {record2rank, rank2value}
         @field2recordlidvalues = Hash(FieldLID,Array({RecordLID,T})).new # cache for non-reference clusters
-        update
+        # built lazily, on the first data read
     end
     def size : Index
         update
@@ -504,6 +480,7 @@ class VirtualTable(T, U) < Table::Lazy::Raw::Base(T)
     end
     def []?(index : Index) : T|Nil
         update
+        Table::Lazy::Gate.note(index[1])
         row, col = index[0], @tree.user_columns[index[1]]
         row_arr = @table_raw[row]?
         if row_arr
@@ -526,11 +503,12 @@ class VirtualTable(T, U) < Table::Lazy::Raw::Base(T)
                 index
             else
                 update
+                structure = @structure
                 old_row = @table_raw[index[0]].dup
                 raw_assignment(index, value) # no update inside, but patching
                 fingerprint = fingerprint_patch_and_get(old_row, @table_raw[index[0]]) # continue patching, return fresh fingerprint
                 update
-                [fingerprint_match(fingerprint).not_nil!, index[1]] # find fingerprint
+                [row_after(index[0], structure, fingerprint).not_nil!, index[1]] # find fingerprint
             end
         end
     end
@@ -544,6 +522,7 @@ class VirtualTable(T, U) < Table::Lazy::Raw::Base(T)
     def hyperplane_get_rank(norm_dimension : Int32, index : Index) : Int32? # must be overridden by root tables
         if norm_dimension == 1 # columns are the norm vector
             update
+            Table::Lazy::Gate.note(index[1])
             row, col = index[0], @tree.user_columns[index[1]]
             table, _ = @tree.indices.bwd(col)
             rank_column = @tree.indices[{table,PseudoFields::Rank}]
@@ -587,12 +566,7 @@ class VirtualTable(T, U) < Table::Lazy::Raw::Base(T)
                             is_showall = @tree.configurator.is_selected?(node[PseudoFields::ShowAll])
                         else # "normal" #hyperplane_add
                             record_lid_new = @persistency.add_record(table_lid)
-                            # finally, switch on ShowAll, if needed
-                            if (@tree.tables.size > 1) && !is_showall
-                                # needed to enforce actually showing the new record
-                                @tree.configurator.toggle_select(node[PseudoFields::ShowAll])
-                                is_showall = true
-                            end
+                            is_showall = true if show_all_for_new_record(node)
                             # now construct a new index (to return)
                             update
                             record_lid_column = @tree.indices[{node, PseudoFields::RecordLID}]
@@ -612,16 +586,8 @@ class VirtualTable(T, U) < Table::Lazy::Raw::Base(T)
                         end
                         res = [ri,col] # default result (the new index)
                         if is_showall && !was_showall # in this case we try to reduce again
-                            fingerprint = fingerprint_patch_and_get(@table_raw[ri])
-                            @tree.configurator.toggle_select(node[PseudoFields::ShowAll]) # disable ShowAll
-                            update # need to call manually since we're operating lowlevel
-                            if ri = fingerprint_match(fingerprint)
-                                res = [ri, col] # the better match
-                            else
-                                @tree.configurator.toggle_select(node[PseudoFields::ShowAll]) # not found, need to re-enable
-                                update
-                                # we stick with the default index
-                            end
+                            # the better match, if it shows without; else we stick with the default index
+                            reduce_show_all(node, fingerprint_patch_and_get(@table_raw[ri])).try { |better| res = [better, col] }
                         end
                     end
                 rescue ex
@@ -705,6 +671,12 @@ class VirtualTable(T, U) < Table::Lazy::Raw::Base(T)
         tree, field_lid = @tree.indices.bwd(col)
         @tree.configurator.get_fqn(tree[field_lid])
     end
+    # The path to the record a column's value lives on, as the configurator names it: "Home ► Cities" for
+    # "Home ► Cities:Country", the Shape's table ("People") for its own fields - what a filter names a missing one by
+    def record_path(column : Int32) : String
+        update
+        @tree.configurator.get_fqn(@tree.indices.bwd(@tree.user_columns[column])[0])
+    end
     def hyperplane_get_id(dimension : Int32, index : Index) : Int32?
         assert(dimension == 1)
         update
@@ -729,9 +701,16 @@ class VirtualTable(T, U) < Table::Lazy::Raw::Base(T)
         table, field = @tree.indices.bwd(flat)
         table[field]?
     end
+    # The stable user column id of the table's own Rank (the Shape's table's, not a referenced table's); nil while it
+    # is unticked
+    def rank_id : Int32?
+        update
+        @tree.column_user_ids.bwd?(@tree.indices[{@tree.configurator.tree, PseudoFields::Rank}])
+    end
     def hyperplane_get_default(dimension : Int32, index : Index) : T|Nil
         assert(dimension == 1) # only columns have types
         update
+        Table::Lazy::Gate.note(index[1])
         col = @tree.user_columns[index[1]]
         _, field_lid = @tree.indices.bwd(col)
         if @referencing[field_lid]? # are we a reference?
@@ -753,19 +732,149 @@ class VirtualTable(T, U) < Table::Lazy::Raw::Base(T)
     protected def map_hyperplane(dimension : Int32, index : Index) : {Table::Lazy::Raw::Base(T),Int32,Index}|Nil
         nil # root table has to return nil
     end
-    # The version of its inputs - derives nothing (a stale table re-derives on its next DATA read, once, under exactly
-    # this version); reading it syncs the Configurator, as any read does. While a multiassign is open, the version of
-    # the built table: writes go to persistency DURING one (a hyperplane_remove through a pivot), so the inputs run
-    # ahead of what is served - held here at the root, which owns is_multiassign?, every derived sum inherits it.
+    # THE ROOT'S TOKENS. `version` moves whenever anything the table serves may have changed (it re-derived, or a
+    # value write was patched into its rows), `structure_version` whenever its frame may have (its rows, columns and
+    # what they mean: a re-derive). Reading either syncs (#sync) - patches, decides, never re-derives: a stale table
+    # re-derives on its next DATA read, once, under the tokens already minted. While a multiassign is open both are
+    # held: writes go to persistency DURING one (a hyperplane_remove through a pivot), so the store runs ahead of what
+    # is served - held here at the root, which owns is_multiassign?, and every table above inherits it.
     def version : Int32
-        is_multiassign? ? @version.not_nil! : inputs_version
+        sync
+        @content
     end
 
-    private def inputs_version : Int32
-        @persistency.version_in(@tree.configurator.context) + @tree.configurator.version
+    def structure_version : Int32
+        sync
+        @structure
+    end
+
+    # The user columns whose values may have changed since `seen` - nil unless the frame held since then and every
+    # patch since is still recorded (the record keeps Persistency.log_limit of them).
+    def changed_columns_since(seen : {Int32, Int32}) : Set(Int32)?
+        sync
+        return nil unless seen[1] == @structure && seen[0] >= @floor
+        moved = Set(Int32).new
+        @patches.reverse_each do |token, columns|
+            break if token <= seen[0]
+            moved.concat(columns)
+        end
+        moved
+    end
+
+    @content = 0 # both minted by the first sync (it finds the table stale)
+    @structure = 0
+    @stale = true # a re-derive decided: the next data read runs it
+    # The store's, the context's and the Configurator's versions the table last synced to (none yet: below any)
+    @seen : {Int32, Int32, Int32} = {-1, -1, -1}
+    # The fields the last re-derive read, each in its role (Memory#capture_reads)
+    @reads = Hash(FieldLID, Persistency::Role).new
+    # Each patch since the re-derive: its content token and the user columns it wrote; the oldest dropped past
+    # Persistency.log_limit, raising @floor (the oldest content token the record still covers) to its token
+    @patches = Deque({Int32, Set(Int32)}).new
+    @floor : Int32 = 0
+    # Found on the first patch after a re-derive, dropped at the next: per field, where its cells lie - {column, its
+    # node's record column, its user column (nil when not shown)}; per record column, the rows sorted by the record
+    # they hold (one Int32 a row); the commits this table's context sees
+    @places : Hash(FieldLID, Array({Int32, Int32, Int32?}))? = nil
+    @rows_by_record : Hash(Int32, Array(Int32))? = nil
+    @visible : Set(CommitLID)? = nil
+
+    # Catches up with the store, one log entry at a time, in this order: a write on a commit this context does not
+    # see changes nothing it reads; a reference field of the graph (orphaned included - its column is reworked) and a
+    # field read as STRUCTURE make the table stale; a field read as a VALUE is patched into every row holding its
+    # record; a field it did not read changes nothing. A move of the context or the Configurator, or a store that
+    # cannot say (a metadata write, the log's bound), makes it stale. Steady state: three compares.
+    @[AlwaysInline]
+    private def sync : Nil
+        now = {@persistency.version, @tree.configurator.context.version, @tree.configurator.version}
+        catch_up(now) unless now == @seen || is_multiassign? # the steady state, kept small enough to inline
+    end
+
+    private def catch_up(now : {Int32, Int32, Int32}) : Nil
+        seen, @seen = @seen, now
+        return go_stale if @stale # a decided re-derive reads everything anew: a further move only moves its tokens
+        writes = @persistency.value_writes_since(seen[0]) if seen[1] == now[1] && seen[2] == now[2]
+        return go_stale unless writes
+        moved = nil
+        writes.each do |write|
+            next unless visible?(write.commit)
+            role = @referencing.has_key?(write.field) ? Persistency::Role::Structure : @reads[write.field]?
+            next unless role
+            return go_stale if role.structure?
+            patch(write.field, write.record, moved ||= Set(Int32).new)
+        end
+        patched(moved) if moved
+    end
+
+    # A re-derive decided: both tokens move now, the rows follow on the next data read
+    private def go_stale : Nil
+        @stale = true
+        @structure = Table::Lazy::Token.mint
+        @floor = @content = Table::Lazy::Token.mint
+        @patches.clear
+        @places = @rows_by_record = @visible = nil
+        @field2recordlidvalues.clear
+    end
+
+    # A sync's patches done: the content moved (a value it serves - a cell of a row, or one its constraint-values
+    # cache holds for a record no row shows), recorded with the user columns written
+    private def patched(columns : Set(Int32)) : Nil
+        @content = Table::Lazy::Token.mint
+        @patches << {@content, columns}
+        while @patches.size > Persistency.log_limit
+            @floor = @patches.shift[0]
+        end
+        @field2recordlidvalues.clear
+    end
+
+    # The stored value of one cell, into every row that holds its record (the twin rows of a joined record too). Its
+    # user column moved even where no row holds the record: the constraint-values cache held its values, and a pivot
+    # constrained by them must be told (its candidate lists rest on them).
+    private def patch(field : FieldLID, record : RecordLID, moved : Set(Int32)) : Nil
+        places = (@places ||= field_places)[field]? || return
+        value = within_own_context { @persistency.stored_value(field, record) }.as(T)
+        places.each do |col, record_col, user|
+            rows = rows_by_record(record_col)
+            first = rows.bsearch_index { |row| @table_raw[row][record_col].as(RecordLID) >= record } || rows.size
+            (first...rows.size).each do |i|
+                row = rows[i]
+                break unless @table_raw[row][record_col] == record
+                @table_raw[row][col] = value
+            end
+            moved << user if user
+        end
+    end
+
+    private def field_places : Hash(FieldLID, Array({Int32, Int32, Int32?}))
+        user_of = @tree.user_columns.each_with_index.to_h
+        places = Hash(FieldLID, Array({Int32, Int32, Int32?})).new
+        @tree.indices.fwd.each do |(node, field), col|
+            next unless field.is_a?(FieldLID)
+            (places[field] ||= [] of {Int32, Int32, Int32?}) << {col, @tree.indices[{node, PseudoFields::RecordLID}], user_of[col]?}
+        end
+        places
+    end
+
+    # The rows holding a record in `record_col`, sorted by the record: allocated at exact capacity, sorted in place
+    private def rows_by_record(record_col : Int32) : Array(Int32)
+        (@rows_by_record ||= Hash(Int32, Array(Int32)).new)[record_col] ||= begin
+            rows = Array(Int32).new(@table_raw.count(&.[record_col].is_a?(RecordLID)))
+            @table_raw.each_with_index { |row, i| rows << i if row[record_col].is_a?(RecordLID) }
+            rows.unstable_sort! { |a, b| @table_raw[a][record_col].as(RecordLID) <=> @table_raw[b][record_col].as(RecordLID) }
+        end
+    end
+
+    private def visible?(commit : CommitLID) : Bool
+        (@visible ||= within_own_context { @persistency.net_path.to_set }).includes?(commit)
+    end
+
+    # The row a write's fingerprint names once the table caught up: where it was while the frame held (a value write
+    # moves no row), else the row the fingerprint matches
+    private def row_after(row : Int32, structure : Int32, fingerprint : Array(RecordLID|NilRecordStruct|Nil)) : Int32?
+        @structure == structure ? row : fingerprint_match(fingerprint)
     end
     # Every read and write of this table goes through the context it is bound to - its Configurator's - not the one
-    # on top of the stack: the rebuild and each entry that reaches the persistency. Its gate (inputs_version) names
+    # on top of the stack: the rebuild and each entry that reaches the persistency. Its sync names
     # the same context, so what it reads and what it keys on cannot drift apart.
     private def within_own_context(&)
         @persistency.with_context(@tree.configurator.context) { yield }
@@ -774,7 +883,7 @@ class VirtualTable(T, U) < Table::Lazy::Raw::Base(T)
     # be aware: multiassignment only resolves column conflicts in single rows, not conflicts between rows!
     # i.e. multiple rank assignments to different rows are not recommended
     protected def multiassign_begin # typically passed on to parent; root keeps track of multiassign_begin
-        if !is_multiassign? # sort of flushing the cache
+        if !is_multiassign? # sort of flushing the cache (and the tokens it holds from here)
             update
             @tree.configurator.multiassign_begin
         end
@@ -826,7 +935,9 @@ class VirtualTable(T, U) < Table::Lazy::Raw::Base(T)
                             @table_raw[tried_row] = row_old
                         end
                     end
-                    # now we can execute all assignments, no more exceptions will happen
+                    # now we can execute all assignments: the table raises nothing more - the store still may (a read-only
+                    # window refuses the first write), and each assignment patches the table only once stored
+                    structure = @structure
                     all_assignments.each_with_index do |index_value, i|
                         index, value = index_value
                         row_old = @table_raw[index[0]].dup
@@ -834,7 +945,7 @@ class VirtualTable(T, U) < Table::Lazy::Raw::Base(T)
                         fingerprint = fingerprint_patch_and_get(row_old, @table_raw[index[0]])
                         if i == all_assignments.size-1
                             update
-                            row_id = fingerprint_match(fingerprint)
+                            row_id = row_after(index[0], structure, fingerprint)
                             if row_id.nil?
                                 # can e.g. get nil if user sets a reference to "(no reference)" and table is not "(Show all)"
                                 col = index[1]
@@ -868,7 +979,7 @@ class VirtualTable(T, U) < Table::Lazy::Raw::Base(T)
         end
     end
     # called from ReferenceConstrainer
-    protected def constrain_reference(int_col : Int32, constraints : Hash(Int32,Int32)) : {Array(Int32), Int32}
+    protected def constrain_reference(int_col : Int32, constraints : Hash(Int32,Int32)) : {Array(Int32), Int32}?
         within_own_context do
             # `int_col` is the (already) internal column index of the reference to be constrained
             # `constraints` maps user column indices to ranks
@@ -882,13 +993,9 @@ class VirtualTable(T, U) < Table::Lazy::Raw::Base(T)
             referenced_field_lid = @referencing[field_lid.as(FieldLID)]
             node = @tree2graph[node].out_edges.select {|e| @graph.field_lids[e] == {field_lid.as(FieldLID), referenced_field_lid}} [0].target # need to operate on @graph (more leaves)
             # finally, calculate fulfilling ranks
-            ranks = on_graph[node]?
-            size = @references[referenced_field_lid].not_nil![1].size
-            if ranks.nil? # now we resolve shorthand `nil` for all ranks (but at the end excl. 0 for "(no reference)")
-                ranks = (1...size).to_a + [0]
-                {ranks, size-1}
-            else
-                breaking_ranks = (0...size).to_set - ranks
+            # no entry (shorthand for all ranks): no constraint reaches this column - nil, the cell's unconstrained order
+            if ranks = on_graph[node]?
+                breaking_ranks = (0...@references[referenced_field_lid].not_nil![1].size).to_set - ranks
                 {ranks.to_a + breaking_ranks.to_a, ranks.size}
             end
         end
@@ -913,31 +1020,22 @@ class VirtualTable(T, U) < Table::Lazy::Raw::Base(T)
     end
     private def constrain_all(constraints : Hash(DiGraph::Node,Array(Set(Int32)))) : Hash(DiGraph::Node,Set(Int32))
         res = constraints.map {|node,sets| {node, constrain_fusion(sets)}}.to_h
-        # propagates constraints to all edge.source nodes (i.e. not to outside leaves)
+        # propagates constraints to all edge.source nodes (i.e. not to outside leaves): each node after every node it
+        # references (the DFS's post-order, each node once), fused over ALL its out-edges - a table referenced from two
+        # places constrains both; a node with no entry is unconstrained
         DiGraph::Algorithms::DFS.new(@graph.graph, false, true, false).do.each do |el|
-            # we traverse all _outgoing_ edges and get called _after_ node was fully visited (like in top. sort.)
-            if edge = el[:edge] # all but root/source ("left hand side") nodes
-                if target_ranks = res[edge.target]?
-                    # there is a (real) constraint on the target node, i.e. could impact source node
-                    # first, we need to do a _backward_ mapping
-                    if rank_mapping = @graph.reference_rank_maps[edge]? # (forward) rank mapping (if not orphaned)
-                        bwd_rank_mapping = Hash(Int32, Set(Int32)).new
-                        rank_mapping.each do |k,v|
-                            bwd_rank_mapping[v] ||= Set(Int32).new
-                            bwd_rank_mapping[v].add(k)
-                        end
-                        # names = {edge.source,edge.target}.map {|node| @persistency.get_value(MetaFieldLIDs::Names, @graph.table_lids[node].not_nil!).as(String)}
-                        empty = Set(Int32).new
-                        source_ranks = Array(Set(Int32)).new
-                        source_ranks << res[edge.source] if res.has_key?(edge.source)
-                        source_ranks << (target_ranks.map {|rank| bwd_rank_mapping[rank]? || empty}.reduce? {|s1, s2| s1+s2} || empty) # #reduce yields nil in case of empty input container
-                        # second, we fusion with current source ranks
-                        res[edge.source] = constrain_fusion(source_ranks)
-                    end
-                end
-            end
+            node = el[:node]
+            sets = node.out_edges.compact_map {|e| res[e.target]?.try {|target_ranks| constrain_backward(e, target_ranks)}}
+            sets << res[node] if res.has_key?(node)
+            res[node] = constrain_fusion(sets) unless sets.empty?
         end
         res
+    end
+    # The ranks of `edge`'s source whose reference along it points to one of `target_ranks` - the backward step of
+    # constraint propagation; nil for an orphaned edge (no rank mapping)
+    private def constrain_backward(edge : DiGraph::Edge, target_ranks : Set(Int32)) : Set(Int32)?
+        rank_mapping = @graph.reference_rank_maps[edge]? || return nil
+        rank_mapping.select {|_, target| target_ranks.includes?(target)}.keys.to_set
     end
     private def constrain_fusion(ranks : Array(Set(Int32))) : Set(Int32)
         ranks.reduce do |s1, s2|
@@ -946,69 +1044,75 @@ class VirtualTable(T, U) < Table::Lazy::Raw::Base(T)
     end
     # Instrumentation: how many times the table was re-derived from persistency (O(rows)); a version read must not.
     class_property rebuild_count : Int64 = 0_i64
+    # The same, for this table alone - a spec's probe that a neighbour's re-derive cannot pollute.
+    getter builds = 0
 
-    # main update handler
+    # The main update handler: the sync (no context switched - every cell read runs it), and a decided re-derive. Only
+    # the re-derive reads the store in bulk, in its own context, its reads captured.
     private def update
+        sync
+        return unless @stale && !is_multiassign?
+        @reads = @persistency.capture_reads { rebuild }
+        @stale = false
+    end
+
+    private def rebuild : Nil
         within_own_context do
-            parent_version = inputs_version
-            if !is_multiassign? && (@version != parent_version)
-                VirtualTable.rebuild_count += 1
-                old_user_ids = @tree.configurator.user_ids.to_a
+            VirtualTable.rebuild_count += 1
+            @builds += 1
+            old_user_ids = @tree.configurator.user_ids.to_a
 
-                @tree = typeof(@tree).new(@tree.configurator)
-                @graph = typeof(@graph).new
-                @tree2graph = typeof(@tree2graph).new
-                @query = {table_lids: Array(TableLID).new, field_lids: Array(Array(FieldLID)).new, table_joins: Array({Int32,Int32}).new, where_not_nil_columns: Array(Int32).new}
-                @tree.configurator.user_id_mgr.age
+            @tree = typeof(@tree).new(@tree.configurator)
+            @graph = typeof(@graph).new
+            @tree2graph = typeof(@tree2graph).new
+            @query = {table_lids: Array(TableLID).new, field_lids: Array(Array(FieldLID)).new, table_joins: Array({Int32,Int32}).new, where_not_nil_columns: Array(Int32).new}
+            @tree.configurator.user_id_mgr.age
+            @tree.configurator.user_ids.clear
+            @field2recordlidvalues.clear
+            # now we start to build the table
+            update_push(@tree.configurator.tree) # pushing the root table and then...
+            update_recurse(@tree.configurator.tree) # ... starting the recursion (pushing and joining all relevant tables)
+            # drop empty subtables on request
+            # (the logic is documented 4.7.2023 in booklet; see also spec/virtualtable_spec.cr)
+            # (slightly extended, since tables with only ShowAll have got separate meaning and are excluded here)
+            proper_table_nodes = @tree.tables.fwd.values.select do |tree|
+                select_count = tree.map {|_,child| @tree.configurator.is_selected?(child) ? 1 : 0}.sum
+                select_count -= 1 if @tree.configurator.is_selected?(tree[PseudoFields::ShowAll])
+                select_count > 0
+            end
+            showall_table_nodes = proper_table_nodes.select {|tree| @tree.configurator.is_selected?(tree[PseudoFields::ShowAll])}
+            if showall_table_nodes.size == 0
+                record_lid_cols = proper_table_nodes.map {|tree| @tree.indices[{tree, PseudoFields::RecordLID}]}
+                where_not_nil_anding = true
+            else
+                record_lid_cols = showall_table_nodes.map {|tree| @tree.indices[{tree, PseudoFields::RecordLID}]}
+                where_not_nil_anding = false
+            end
+            @query[:where_not_nil_columns].replace(record_lid_cols)
+
+            # finally, launch the complex query
+            @table_raw = @persistency.complex_query(@query, where_not_nil_anding).map(&.map(&.as(T)))
+
+            update_references
+            update_rework_table
+
+            # Stabilize user_ids/user_columns order: preserve the old insertion
+            # order so that fieldlist column mapping stays stable after configurator
+            # field moves. New fields are appended; removed fields are dropped.
+            if !old_user_ids.empty? && @tree.user_columns.size > 0
+                new_id_to_col = @tree.configurator.user_ids.to_a.zip(@tree.user_columns).to_h
                 @tree.configurator.user_ids.clear
-                @field2recordlidvalues.clear
-                # now we start to build the table
-                update_push(@tree.configurator.tree) # pushing the root table and then...
-                update_recurse(@tree.configurator.tree) # ... starting the recursion (pushing and joining all relevant tables)
-                # drop empty subtables on request
-                # (the logic is documented 4.7.2023 in booklet; see also spec/virtualtable_spec.cr)
-                # (slightly extended, since tables with only ShowAll have got separate meaning and are excluded here)
-                proper_table_nodes = @tree.tables.fwd.values.select do |tree|
-                    select_count = tree.map {|_,child| @tree.configurator.is_selected?(child) ? 1 : 0}.sum
-                    select_count -= 1 if @tree.configurator.is_selected?(tree[PseudoFields::ShowAll])
-                    select_count > 0
-                end
-                showall_table_nodes = proper_table_nodes.select {|tree| @tree.configurator.is_selected?(tree[PseudoFields::ShowAll])}
-                if showall_table_nodes.size == 0
-                    record_lid_cols = proper_table_nodes.map {|tree| @tree.indices[{tree, PseudoFields::RecordLID}]}
-                    where_not_nil_anding = true
-                else
-                    record_lid_cols = showall_table_nodes.map {|tree| @tree.indices[{tree, PseudoFields::RecordLID}]}
-                    where_not_nil_anding = false
-                end
-                @query[:where_not_nil_columns].replace(record_lid_cols)
-
-                # finally, launch the complex query
-                @table_raw = @persistency.complex_query(@query, where_not_nil_anding).map(&.map(&.as(T)))
-
-                update_references
-                update_rework_table
-
-                # Stabilize user_ids/user_columns order: preserve the old insertion
-                # order so that fieldlist column mapping stays stable after configurator
-                # field moves. New fields are appended; removed fields are dropped.
-                if !old_user_ids.empty? && @tree.user_columns.size > 0
-                    new_id_to_col = @tree.configurator.user_ids.to_a.zip(@tree.user_columns).to_h
-                    @tree.configurator.user_ids.clear
-                    @tree.user_columns.clear
-                    old_user_ids.each do |id|
-                        if col = new_id_to_col.delete(id)
-                            @tree.configurator.user_ids.add(id)
-                            @tree.user_columns << col
-                        end
-                    end
-                    new_id_to_col.each do |id, col|
+                @tree.user_columns.clear
+                old_user_ids.each do |id|
+                    if col = new_id_to_col.delete(id)
                         @tree.configurator.user_ids.add(id)
                         @tree.user_columns << col
                     end
                 end
-
-                @version = parent_version
+                new_id_to_col.each do |id, col|
+                    @tree.configurator.user_ids.add(id)
+                    @tree.user_columns << col
+                end
             end
         end
     end
@@ -1214,8 +1318,8 @@ class VirtualTable(T, U) < Table::Lazy::Raw::Base(T)
         showall = @tree.configurator.is_expanded?(node[field]) &&
             @tree.configurator.is_expanded?(node[field][referenced_field_lid]) &&
             (@tree.configurator.is_selected?(node[field][referenced_field_lid][PseudoFields::ShowAll]) != false)
-        # Both are structs, so sharing them across the column's rows is a value copy — identical to
-        # constructing one per row, minus the construction.
+        # Both hold only the table and the column and are never mutated, so the column's rows share one instance of each —
+        # identical to constructing one per row, minus the construction.
         {record2rank, rank2value, showall,
          ReferenceModifier(T,U).new(self, referenced_field_lid.as(FieldLID)),
          ReferenceConstrainer(T,U).new(self, col)}
@@ -1253,16 +1357,17 @@ class VirtualTable(T, U) < Table::Lazy::Raw::Base(T)
             end
         else
             if !dryrun
-                @table_raw[row][col] = value # patching
                 field_lid = field_lid.as(FieldLID)
                 record_lid_column = @tree.indices[{table,PseudoFields::RecordLID}]
                 record_lid = @table_raw[row][record_lid_column].as(RecordLID)
+                stored = value
                 if value.is_a?(ReferenceCell(U))
                     referenced_field_lid = @referencing[field_lid]
                     record2rank, _ = @references[referenced_field_lid].not_nil!
-                    value = record2rank.bwd?(value.rank) # rank 0 is not in -> ? and nil
+                    stored = record2rank.bwd?(value.rank) # rank 0 is not in -> ? and nil
                 end
-                @persistency.set_value(field_lid, record_lid, value.as(Persistency::Cell))
+                @persistency.set_value(field_lid, record_lid, stored.as(Persistency::Cell))
+                @table_raw[row][col] = value # patching - once stored: a write the store refuses leaves what is stored
             end
         end
     end
@@ -1397,97 +1502,100 @@ class VirtualTable(T, U) < Table::Lazy::Raw::Base(T)
         # third, propagate constraints
         constraints = constrain_all(constraints)
 
-        # fourth, all ancestor nodes wrt. "node" (incl. "node" itself): in case of empty constraint: need to define a new record and link according to edge
-        # we calculate the number of ranks per graph node (we don't have this readily stored somewhere...)
-        ranks = Hash(DiGraph::Node, Int32).new
-        @graph.graph.edges.each do |e|
-            field_lids = @graph.field_lids[e] # {source, target} FieldLIDs
-            ranks[e.source] ||= @graph.reference_rank_maps[e].size
-            ranks[e.target] ||= @references[field_lids[1]].not_nil![0].size
-        end
-        DiGraph::Algorithms::DFS.new(@graph.graph, true, false, true).do(node).each do |el|
-            # we go _back_, starting from "node", always calling this block _before_ recursion
+        # fourth, all ancestor nodes wrt. "node" (incl. "node" itself), each after every node it references: a record to
+        # reuse is found only through an in-edge's rank -> record map, so a node without an in-edge (the walk's last
+        # ones), or whose constraint is empty (or missing: an orphaned reference), gets a NEW record; any other reuses
+        # its constraint's first rank. The rank chosen is propagated back (constrain_backward): a node referencing this
+        # one keeps only the records that reference it - so a reused record already references every record chosen, and
+        # a new one is linked to them.
+        chosen = Hash(DiGraph::Node, RecordLID).new
+        DiGraph::Algorithms::DFS.new(@graph.graph, true, false, false).do(node).reverse_each do |el|
+            here = el[:node]
             row_old = row.dup
-            constraint = constraints[el[:node]].not_nil! # always (really) constrained
-            if constraint.empty?
-                # make record...
-                if table_lid = @graph.table_lids[el[:node]]
-                    record_lid = @persistency.add_record(table_lid)
-                    if treenode = @tree2graph.bwd?(el[:node])
-                        record_lid_col = @tree.indices[{treenode,PseudoFields::RecordLID}]
-                        row[record_lid_col] = record_lid # for fingerprinting
-                    end
-                    new_rank = ranks[el[:node]] + 1 # since these ranks (from Persistency) start with 1, we need to increment
-                    ranks[el[:node]] += 1
-                    constraint.add(new_rank) # also add new rank to constraints
-                    # ... and fulfill value_constraints...
-                    value_constraints.each do |col,el|
-                        treenode2, field_lid = @tree.indices.bwd(@tree.user_columns[col])
-                        if treenode == treenode2 # in same table?
-                            if field_lid == PseudoFields::Rank
-                                new_rank = @persistency.move_record_by_rank(table_lid, new_rank, el.as(Int64).to_i32!) # the proper (limited) new rank
-                                # no patching done here (not necessary?)
-                            elsif field_lid.is_a?(FieldLID)
-                                @persistency.set_value(field_lid.as(FieldLID), record_lid, el.as(Persistency::Cell))
-                            else
-                                assert(false)
-                            end
-                        end
-                        # we need not update "row", since this part is not used for fingerprinting
-                    end
-                    # ... and remember the record/rank pair
-                    el[:node].in_edges.each do |e| # TODO(vtable): clumsy — no direct per-node data structure for this
-                        field_lids = @graph.field_lids[e]
-                        if !@references[field_lids[1]].not_nil![0][record_lid]?
-                            @references[field_lids[1]].not_nil![0][record_lid] = new_rank
-                            @references[field_lids[1]].not_nil![1] << nil # need to keep balance
-                        end
-                    end
-                end
+            # no entry: an orphaned reference, nothing to find a record by
+            rank = here.in_edges.empty? ? nil : constraints[here]?.try(&.first?)
+            reused = !rank.nil?
+            if rank
+                record_lid = @references[@graph.field_lids[here.in_edges.first][1]].not_nil![0].bwd(rank)
             else
-                rank = constraint.first
-                el[:node].in_edges.each do |e| # TODO(vtable): clumsy — no direct per-node data structure for this yet
-                    field_lids = @graph.field_lids[e]
-                    record_lid = @references[field_lids[1]].not_nil![0].bwd(rank)
-                    break
+                table_lid = @graph.table_lids[here].not_nil!
+                record_lid = @persistency.add_record(table_lid)
+                treenode = @tree2graph.bwd?(here)
+                treenode.try {|t| row[@tree.indices[{t, PseudoFields::RecordLID}]] = record_lid} # for fingerprinting
+                # its rank as the maps know it: after every record of the table (they hold none there), propagated back;
+                # a Rank cluster moves it, and the maps name it by where it lands
+                rank = @persistency.get_record_lids(table_lid).size
+                landed = rank
+                value_constraints.each do |col, value| # ... fulfill value_constraints of its table
+                    treenode2, field_lid = @tree.indices.bwd(@tree.user_columns[col])
+                    next unless treenode == treenode2
+                    if field_lid == PseudoFields::Rank
+                        landed = @persistency.move_record_by_rank(table_lid, rank, value.as(Int64).to_i32!) # the proper (limited) new rank
+                    elsif field_lid.is_a?(FieldLID)
+                        @persistency.set_value(field_lid, record_lid, value.as(Persistency::Cell))
+                    else
+                        assert(false)
+                    end
+                    # we need not update "row", since this part is not used for fingerprinting
+                end
+                here.in_edges.each do |e| # ... and remember the record/rank pair; TODO(vtable): clumsy — no direct per-node data structure for this
+                    references = @references[@graph.field_lids[e][1]].not_nil!
+                    if !references[0][record_lid]?
+                        references[0][record_lid] = landed
+                        references[1] << nil # need to keep balance
+                    end
                 end
             end
-            if edge = el[:edge]
-                # make reference between those ranks, thus fulfilling constraints
-                assert(el[:node] == edge.source) # this time it works like this
-                graphnodes = {edge.source, edge.target}
-                treenode = @tree2graph.bwd(graphnodes[0])
-                field_lids = @graph.field_lids[edge]
-                ranks2 = graphnodes.map {|n| constraints[n].not_nil!.first} # we just (arbitrarily) link the first ranks
-                referenced_record_lid = @references[field_lids[1]].not_nil![0].bwd(ranks2[1])
-                @persistency.set_value(field_lids[0], record_lid.not_nil!, referenced_record_lid.as(Persistency::Cell))
-                col = @tree.indices[{treenode,field_lids[0]}]
-                row[col] = create_reference(col, referenced_record_lid) # ... the proper ReferenceCell
+            chosen[here] = record_lid
+            here.in_edges.each do |e|
+                constrain_backward(e, Set{rank}).try do |sources|
+                    constraints[e.source] = constraints[e.source]?.try {|own| constrain_fusion([own, sources])} || sources
+                end
+            end
+            # its references to the records chosen for the nodes it references. A reused record holds them already: it was
+            # found by the constraint each one's backward step narrowed - an edge between two walked nodes has a rank map
+            # (an orphaned edge has a deleted end; a walked node is a tree node or the clicked reference's target, and
+            # both exist)
+            here.out_edges.each do |e|
+                target = chosen[e.target]? || next
+                field_lids = @graph.field_lids[e]
+                if reused
+                    assert(@persistency.get_value(field_lids[0], record_lid) == target)
+                else
+                    @persistency.set_value(field_lids[0], record_lid, target.as(Persistency::Cell))
+                end
+                col = @tree.indices[{@tree2graph.bwd(here), field_lids[0]}]
+                row[col] = create_reference(col, target) # ... the proper ReferenceCell
             end
             fingerprint_patch_and_get(row_old, row) # propagate, if necessary
         end
 
         # fifth, construct fingerprint
         fingerprint = fingerprint_patch_and_get(row)
-        # switch on ShowAll, if needed
         node, field_lid = @tree.indices.bwd(int_col) # rooted tree node, referencing field_lid
-        is_showall = was_showall = @tree.configurator.is_selected?(node[PseudoFields::ShowAll])
-        if (@tree.tables.size > 1) && !is_showall
-            # needed to enforce actually showing the new record
-            @tree.configurator.toggle_select(node[PseudoFields::ShowAll])
-            is_showall = true
-        end
+        switched = show_all_for_new_record(node)
         update
-        if is_showall && !was_showall # in this case we try to reduce again
-            @tree.configurator.toggle_select(node[PseudoFields::ShowAll]) # disable ShowAll
-            update # need to call manually since we're operating lowlevel
-            if fingerprint_match(fingerprint).nil?
-                @tree.configurator.toggle_select(node[PseudoFields::ShowAll]) # not found, need to re-enable
-                update
-                # we stick with the default index
-            end
-        end
+        reduce_show_all(node, fingerprint) if switched
         fingerprint_match(fingerprint).not_nil!
+    end
+    # Switches `node`'s table to "(Show all)" when it is off and more than one table shows, so that a new record
+    # shows whatever its references; true when it did.
+    private def show_all_for_new_record(node : Tree) : Bool
+        return false if (@tree.tables.size <= 1) || @tree.configurator.is_selected?(node[PseudoFields::ShowAll])
+        @tree.configurator.toggle_select(node[PseudoFields::ShowAll])
+        true
+    end
+    # Switches "(Show all)" off again after show_all_for_new_record, if the record (by its fingerprint) still shows
+    # without it: its row then. Else it goes back on, and nil.
+    private def reduce_show_all(node : Tree, fingerprint : Array(RecordLID|NilRecordStruct|Nil)) : Int32?
+        @tree.configurator.toggle_select(node[PseudoFields::ShowAll])
+        update # need to call manually since we're operating lowlevel
+        ri = fingerprint_match(fingerprint)
+        unless ri
+            @tree.configurator.toggle_select(node[PseudoFields::ShowAll])
+            update
+        end
+        ri
     end
 end
 

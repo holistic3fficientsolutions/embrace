@@ -5,16 +5,57 @@
 # Extracted from embrace.cr for maintainability
 
 class EmbraceApp < CrymbleUI::App
-    # Enter in a dialog's text field accepts the dialog: these dialogs have no Enter shortcut of their own, so the
-    # field's submit is the path. Escape is the dialog window's shortcut - its panel holds the keyboard whenever
-    # its field does (crymbleui: the panel in front holds the keyboard), so it never reaches the field.
-    private def dialog_input_events(dialog : Dialogs::Creator | Dialogs::Renamer | Dialogs::AddField | Dialogs::ImportTable) : Proc(String, CrymbleUI::TextInputEvent, Nil)
-        ->(_value : String, ev : CrymbleUI::TextInputEvent) {
-            if ev.submit?
-                dialog.accept; request_rebuild
-            end
-            nil
-        }
+    # A dialog's window, at its place (dialog_origin), its content the block's: its X and Escape close it. Escape is
+    # the window's shortcut - its panel holds the keyboard whenever one of its widgets does (crymbleui: the panel in
+    # front holds the keyboard), so it closes the dialog from any of them and never reaches a field.
+    private def dialog_panel(dialog : Dialogs::Base, width : Float64, height : Float64, &) : CrymbleUI::WindowPanel
+        window_panel(dialog.title, **dialog_origin(dialog), width: width, height: height, id: dialog.id) do
+            on_closed { dialog.close; request_rebuild }
+            register_shortcut("Escape") { dialog.close; request_rebuild }
+            yield
+        end
+    end
+
+    # A dialog's row: its label, then what the block builds - a field, a list.
+    private def labelled(label : String, &content : -> Nil) : Nil
+        hstack(spacing: 5.0) do
+            text(label)
+            content.call
+        end
+    end
+
+    # A dialog's text field, in a row after its label; the dialog's first one takes the keyboard when it opens
+    # (focus_once). Enter in it presses the dialog's Ok. These dialogs answer Enter by the field, not by a panel
+    # shortcut: a panel's Enter would come before Add field's reference lists, which open on Enter (crymbleui
+    # KeyboardDispatch: panel shortcuts before the widget).
+    private def labelled_input(dialog : Dialogs::Creator | Dialogs::AddField | Dialogs::ImportTable, label : String,
+                               value : CrymbleUI::Source(String), part : String, width : Float64 = 250.0) : Nil
+        labelled(label) do
+            dialog.focus_once(text_input(bind: value, id: "#{dialog.id}_#{part}", width: width,
+                on_event: ->(_value : String, ev : CrymbleUI::TextInputEvent) { press_ok(dialog) if ev.submit?; nil }))
+        end
+    end
+
+    private def ok_id(dialog : Dialogs::WithOk) : String
+        "#{dialog.id}_ok"
+    end
+
+    # Every dialog's Ok, built here only: press_ok finds it by this id.
+    private def ok_button(dialog : Dialogs::WithOk) : CrymbleUI::Button
+        button("Ok", id: ok_id(dialog)) { dialog.accept; request_rebuild }
+    end
+
+    # Ok and Cancel, in the row the caller opened; the Ok, for a caller that greys it.
+    private def ok_cancel(dialog : Dialogs::WithOk) : CrymbleUI::Button
+        ok = ok_button(dialog)
+        button("Cancel", id: "#{dialog.id}_cancel") { dialog.close; request_rebuild }
+        ok
+    end
+
+    # Enter answering a dialog is a press of its Ok - so it does what Ok does, and nothing while Ok is greyed. The Ok
+    # of the live tree, found at the press: a rebuild replaces the button.
+    private def press_ok(dialog : Dialogs::WithOk) : Nil
+        (find(ok_id(dialog)) || raise "#{dialog.id} has no Ok").as(CrymbleUI::Button).trigger_click
     end
 
     # Put a question to the user: Ok runs `action`, as things stand when it is pressed (see Dialogs::Decider).
@@ -60,14 +101,10 @@ class EmbraceApp < CrymbleUI::App
 
     private def build_dialog(dialog : Dialogs::Hosted) : Nil
         case dialog
-        when Dialogs::ImportantInformer
-            build_informer_dialog(dialog)
         when Dialogs::Decider
             build_decider_dialog(dialog)
         when Dialogs::Creator
             build_creator_dialog(dialog)
-        when Dialogs::Renamer
-            build_renamer_dialog(dialog)
         when Dialogs::AddField
             build_addfield_dialog(dialog)
         when Dialogs::ImportTable
@@ -81,86 +118,31 @@ class EmbraceApp < CrymbleUI::App
         end
     end
 
-    private def build_informer_dialog(dialog : Dialogs::ImportantInformer) : Nil
-        wp = window_panel(dialog.title, **dialog_origin(dialog), width: 500.0, height: 200.0, id: dialog.id) do
-            on_closed { dialog.close; request_rebuild }
-            register_shortcut("Escape") { dialog.close; request_rebuild }
-            register_shortcut("Enter") { dialog.accept; request_rebuild }
-            vstack(spacing: 10.0, padding: 10.0) do
-                text(dialog.content)
-                button("Ok", id: "#{dialog.id}_ok") { dialog.accept; request_rebuild }
-            end
-        end
-        wp.title_bar_color = CrymbleUI::Theme.current["panel.title_bar_warning"]
-        wp.background_color = CrymbleUI::Theme.current["panel.background_warning"]
-    end
-
     private def build_decider_dialog(dialog : Dialogs::Decider) : Nil
-        wp = window_panel(dialog.title, **dialog_origin(dialog), width: 500.0, height: 120.0, id: dialog.id) do
-            on_closed { dialog.close; request_rebuild }
-            register_shortcut("Escape") { dialog.close; request_rebuild }
-            register_shortcut("Enter") { dialog.accept; request_rebuild }
-            hstack(spacing: 10.0, padding: 10.0) do
-                button("Ok", id: "#{dialog.id}_ok") { dialog.accept; request_rebuild }
-                button("Cancel", id: "#{dialog.id}_cancel") { dialog.close; request_rebuild }
-            end
+        wp = dialog_panel(dialog, width: 500.0, height: 120.0) do
+            register_shortcut("Enter") { press_ok(dialog) }
+            hstack(spacing: 10.0, padding: 10.0) { ok_cancel(dialog) }
         end
         wp.title_bar_color = CrymbleUI::Theme.current["panel.title_bar_warning"]
         wp.background_color = CrymbleUI::Theme.current["panel.background_warning"]
     end
 
     private def build_creator_dialog(dialog : Dialogs::Creator) : Nil
-        window_panel(dialog.title, **dialog_origin(dialog), width: 400.0, height: 150.0, id: dialog.id) do
-            on_closed { dialog.close; request_rebuild }
-            register_shortcut("Escape") { dialog.close; request_rebuild }
+        dialog_panel(dialog, width: 400.0, height: 150.0) do
             vstack(spacing: 10.0, padding: 10.0) do
-                hstack(spacing: 5.0) do
-                    text("Name:")
-                    ti = text_input(bind: dialog.name, id: "#{dialog.id}_name", width: 250.0,
-                        on_event: dialog_input_events(dialog))
-                    dialog.focus_once(ti)
+                if old = dialog.prefill
+                    hstack(spacing: 5.0) { text("Old name: #{old}") }
                 end
-                hstack(spacing: 10.0) do
-                    button("Ok", id: "#{dialog.id}_ok") { dialog.accept; request_rebuild }
-                    button("Cancel", id: "#{dialog.id}_cancel") { dialog.close; request_rebuild }
-                end
-            end
-        end
-    end
-
-    private def build_renamer_dialog(dialog : Dialogs::Renamer) : Nil
-        window_panel(dialog.title, **dialog_origin(dialog), width: 400.0, height: 150.0, id: dialog.id) do
-            on_closed { dialog.close; request_rebuild }
-            register_shortcut("Escape") { dialog.close; request_rebuild }
-            vstack(spacing: 10.0, padding: 10.0) do
-                hstack(spacing: 5.0) do
-                    text("Old name: #{dialog.name_old}")
-                end
-                hstack(spacing: 5.0) do
-                    text("New name:")
-                    ti = text_input(bind: dialog.name_new, id: "#{dialog.id}_name", width: 250.0,
-                        on_event: dialog_input_events(dialog))
-                    dialog.focus_once(ti)
-                end
-                hstack(spacing: 10.0) do
-                    button("Ok", id: "#{dialog.id}_ok") { dialog.accept; request_rebuild }
-                    button("Cancel", id: "#{dialog.id}_cancel") { dialog.close; request_rebuild }
-                end
+                labelled_input(dialog, dialog.prefill ? "New name:" : "Name:", dialog.name, "name")
+                hstack(spacing: 10.0) { ok_cancel(dialog) }
             end
         end
     end
 
     private def build_addfield_dialog(dialog : Dialogs::AddField) : Nil
-        window_panel(dialog.title, **dialog_origin(dialog), width: 450.0, height: 250.0, id: dialog.id) do
-            on_closed { dialog.close; request_rebuild }
-            register_shortcut("Escape") { dialog.close; request_rebuild }
+        dialog_panel(dialog, width: 450.0, height: 250.0) do
             vstack(spacing: 10.0, padding: 10.0) do
-                hstack(spacing: 5.0) do
-                    text("Field name:")
-                    ti = text_input(bind: dialog.name, id: "#{dialog.id}_name", width: 250.0,
-                        on_event: dialog_input_events(dialog))
-                    dialog.focus_once(ti)
-                end
+                labelled_input(dialog, "Field name:", dialog.name, "name")
 
                 if !dialog.suppress_reference
                     # Reference table selection
@@ -171,8 +153,7 @@ class EmbraceApp < CrymbleUI::App
                         table_lids = [nil.as(Persistency::TableLID?)] + table.map(&.[0].as(Persistency::TableLID?))
                         ref_table_idx = table_lids.index(dialog.ref_table_lid) || 0
 
-                        hstack(spacing: 5.0) do
-                            text("References table:")
+                        labelled("References table:") do
                             combo_box(items: table_names, selected: ref_table_idx, width: 200.0, id: "#{dialog.id}_reftable") do |idx|
                                 dialog.ref_table_lid = table_lids[idx]
                                 if rtl = dialog.ref_table_lid
@@ -190,8 +171,7 @@ class EmbraceApp < CrymbleUI::App
                             field_names = field_lids.map { |fl| dialog.persistency.display_name(fl) } # blank -> "(unnamed)"
                             field_idx = dialog.ref_field_lid ? (field_lids.index(dialog.ref_field_lid) || 0) : 0
 
-                            hstack(spacing: 5.0) do
-                                text("References field:")
+                            labelled("References field:") do
                                 combo_box(items: field_names, selected: field_idx, width: 200.0, id: "#{dialog.id}_reffield") do |idx|
                                     dialog.ref_field_lid = field_lids[idx]
                                     request_rebuild
@@ -201,30 +181,16 @@ class EmbraceApp < CrymbleUI::App
                     end
                 end
 
-                hstack(spacing: 10.0) do
-                    button("Ok", id: "#{dialog.id}_ok") { dialog.accept; request_rebuild }
-                    button("Cancel", id: "#{dialog.id}_cancel") { dialog.close; request_rebuild }
-                end
+                hstack(spacing: 10.0) { ok_cancel(dialog) }
             end
         end
     end
 
     private def build_import_table_dialog(dialog : Dialogs::ImportTable) : Nil
-        window_panel(dialog.title, **dialog_origin(dialog), width: 450.0, height: 200.0, id: dialog.id) do
-            on_closed { dialog.close; request_rebuild }
-            register_shortcut("Escape") { dialog.close; request_rebuild }
+        dialog_panel(dialog, width: 450.0, height: 200.0) do
             vstack(spacing: 10.0, padding: 10.0) do
-                hstack(spacing: 5.0) do
-                    text("Filename:")
-                    ti = text_input(bind: dialog.filename, id: "#{dialog.id}_file", width: 300.0,
-                        on_event: dialog_input_events(dialog))
-                    dialog.focus_once(ti)
-                end
-                hstack(spacing: 5.0) do
-                    text("Table name:")
-                    text_input(bind: dialog.tablename, id: "#{dialog.id}_table", width: 250.0,
-                        on_event: dialog_input_events(dialog))
-                end
+                labelled_input(dialog, "Filename:", dialog.filename, "file", width: 300.0)
+                labelled_input(dialog, "Table name:", dialog.tablename, "table")
                 hstack(spacing: 10.0) do
                     button("Browse...", id: "#{dialog.id}_browse") do
                         browser = file_browser("Select file", dialog.wildcard) do |path|
@@ -233,26 +199,22 @@ class EmbraceApp < CrymbleUI::App
                         end
                         add_dialog(browser)
                     end
-                    button("Ok", id: "#{dialog.id}_ok") { dialog.accept; request_rebuild }
-                    button("Cancel", id: "#{dialog.id}_cancel") { dialog.close; request_rebuild }
+                    ok_cancel(dialog)
                 end
             end
         end
     end
 
     private def build_factor_out_dialog(dialog : Dialogs::FactorOut) : Nil
-        window_panel(dialog.title, **dialog_origin(dialog), width: 450.0, height: 250.0, id: dialog.id) do
-            on_closed { dialog.close; request_rebuild }
-            register_shortcut("Escape") { dialog.close; request_rebuild }
-            register_shortcut("Enter") { dialog.accept; request_rebuild }
+        dialog_panel(dialog, width: 450.0, height: 250.0) do
+            register_shortcut("Enter") { press_ok(dialog) }
             vstack(spacing: 10.0, padding: 10.0) do
                 # Re-target the field picker if the table selection changed.
                 dialog.sync_field_picker!
                 table_picker = dialog.table_picker
                 field_picker = dialog.field_picker
 
-                hstack(spacing: 5.0) do
-                    text("Target table:")
+                labelled("Target table:") do
                     combo_box(items: table_picker.names, selected: table_picker.lid_index, width: 200.0, id: "#{dialog.id}_table") do |idx|
                         table_picker.select_index(idx)
                         request_rebuild
@@ -268,8 +230,7 @@ class EmbraceApp < CrymbleUI::App
                     end
                 end
 
-                hstack(spacing: 5.0) do
-                    text("Target field:")
+                labelled("Target field:") do
                     combo_box(items: field_picker.names, selected: field_picker.lid_index, width: 200.0, id: "#{dialog.id}_field") do |idx|
                         field_picker.select_index(idx)
                         request_rebuild
@@ -285,19 +246,13 @@ class EmbraceApp < CrymbleUI::App
                     end
                 end
 
-                hstack(spacing: 10.0) do
-                    ok_btn = button("Ok", id: "#{dialog.id}_ok") { dialog.accept; request_rebuild }
-                    ok_btn.enabled = dialog.ready?
-                    button("Cancel", id: "#{dialog.id}_cancel") { dialog.close; request_rebuild }
-                end
+                hstack(spacing: 10.0) { ok_cancel(dialog).enabled = dialog.ready? }
             end
         end
     end
 
     private def build_disassociate_dialog(dialog : Dialogs::DisAssociateFields) : Nil
-        window_panel(dialog.title, **dialog_origin(dialog), width: 580.0, height: 400.0, id: dialog.id) do
-            on_closed { dialog.close; request_rebuild }
-            register_shortcut("Escape") { dialog.close; request_rebuild }
+        dialog_panel(dialog, width: 580.0, height: 400.0) do
             vstack(spacing: 10.0, padding: 10.0) do
                 add_field_proc = ->(target : Symbol) {
                     table_name = dialog.configurator.persistency.display_name(dialog.table_lid) # blank -> "(unnamed)"

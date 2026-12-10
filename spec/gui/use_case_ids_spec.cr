@@ -1,3 +1,5 @@
+require "spec"
+require "../../spec/spec_helper"
 require "./support/embrace_ui"
 
 # THE FLOWS A USER DOES, WRITTEN AS THE USER WOULD SAY THEM - through embrace's logical widget ids

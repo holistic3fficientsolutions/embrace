@@ -38,22 +38,6 @@ describe Table::Lazy::Raw do
         table = Table::Lazy::Raw::Memory(Cell).new([3,2]).load(toBaseCellsArray([1,"one",2.0,true,false,nil]))
         table.to_a2.should eq([[1,"one"],[2.0,true],[false,nil]])
     end
-    it "converting to csv" do
-        table = Table::Lazy::Raw::Memory(Cell).new([2,2]).load(toBaseCellsArray((11..14).to_a))
-        table.to_csv.chomp.should eq(<<-EOT)
-            11;12
-            13;14
-            EOT
-    end
-    it "converting to string" do
-        table = Table::Lazy::Raw::Memory(Cell).new([2,2]).load(toBaseCellsArray((11..14).to_a))
-        table.to_s.chomp.should eq(<<-EOT)
-            -------
-            11 | 12
-            13 | 14
-            -------
-            EOT
-    end
     it "slicing" do
         table = Table::Lazy::Raw::Memory(Cell).new([3,3]).load(toBaseCellsArray((11..19).to_a))
         table.slice([(1..2),nil]).to_a2.should eq([[14,15,16],[17,18,19]])
@@ -193,3 +177,31 @@ end # describe
 
 {% if false %}
 {% end %}
+
+# A TABLE HANDED CLUSTERS BY hyperplane_add ASSIGNS THEM, in its own frame: a root at its new row, Indexed its own
+# column as a position; a table whose columns are not its parent's (a slice) is never handed any.
+describe "hyperplane_add's clusters" do
+    it "are assigned by a Memory root at its new row" do
+        m = Table::Lazy::Raw::Memory(Cell).new([2, 3])
+        m.hyperplane_add(0, clusters: {1 => "x".as(Cell), 2 => 5i64.as(Cell)}).should eq([2, 0])
+        m.to_a2.should eq([[nil, nil, nil], [nil, nil, nil], [nil, "x", 5i64]])
+    end
+
+    it "are refused inside a multiassign, where a Memory root has no new row yet" do
+        m = Table::Lazy::Raw::Memory(Cell).new([2, 3])
+        m.multiassign_begin
+        expect_raises(CrymbleUI::InvariantViolation) { m.hyperplane_add(0, clusters: {1 => "x".as(Cell)}) }
+    end
+
+    it "move the new row of an Indexed table to the position its own column names, the rest in its parent's frame" do
+        parent = Table::Lazy::Raw::Memory(Cell).new([2, 2]).load(["a", "b", "c", "d"] of Cell)
+        indexed = Table::Lazy::Raw::Indexed(Cell).new(parent, 1)
+        indexed.hyperplane_add(0, clusters: {0 => 0i64.as(Cell), 2 => "y".as(Cell)}).should eq([0, 1])
+        indexed.to_a2.should eq([[0i64, nil, "y"], [1i64, "a", "b"], [2i64, "c", "d"]])
+    end
+
+    it "are refused by a table whose columns are not its parent's" do
+        sliced = Table::Lazy::Raw::Sliced(Cell).new(Table::Lazy::Raw::Memory(Cell).new([2, 3]), [nil, 1..2])
+        expect_raises(CrymbleUI::InvariantViolation) { sliced.hyperplane_add(0, clusters: {0 => "x".as(Cell)}) }
+    end
+end

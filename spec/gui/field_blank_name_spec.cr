@@ -1,7 +1,7 @@
 require "spec"
 require "../../spec/spec_helper"
 require "../../src/gui/shape"
-require "../../src/debug-helper"
+require "../support/table_helpers"
 require "../../src/constants"
 
 include Persistency
@@ -16,7 +16,7 @@ include Persistency
 # table-create). This spec now asserts the read-time contract instead: truthful storage +
 # consistent display.
 
-private CI_NAME = GUI::Widget::FieldlistConstants::ColumnIndices::Name
+private CI_NAME = Table::Lazy::Pivot::FieldlistColumns::Name
 
 private def make_shape : {ShapeState, Persistency::Default, TableLID}
     persistency = Persistency::Default.new

@@ -27,6 +27,9 @@ In the persistency layer (`src/persistency.cr`):
 - Creating: `add_field(table_lid, name, refers_to_field_lid)` in `Generic::Basics`
 - Querying: `get_outward_reference(field_lid)` returns the target FieldLID (or nil)
 - Reverse: `get_inward_references(field_lid)` returns all fields referencing this one
+- Kind: `refers_to_kind(field_lid)` is `:field` for a reference, `nil` for a value field
+  (`has_outward_reference?` the same as a Bool); `compatible_ref_target?(field_lid, table_lid)`
+  says whether the field refers into `table_lid` (the target field's table, not the field)
 
 References cannot point to other references (enforced by assert). This avoids
 indirection chains and ensures the displayed value is always user data, not a RecordLID.
@@ -67,7 +70,10 @@ rc.each_defined_breaking { }    # red items: violate constraints + "(no referenc
 ```
 
 The `constrainer` interface (`Interface::ReferenceConstrainer`) is implemented by
-`VirtualTable` to compute which ranks are valid given the current header context.
+`VirtualTable` to compute which ranks are valid given the current header context; it
+returns nil when no constraint reaches the column. The order is asked only when the
+dropdown is listed; unconstrained it is derived (ranks 1..N, then 0), never built, so a
+ReferenceCell costs O(1) however large its target table.
 See [07-pivot-hierarchic](07-pivot-hierarchic.md) for how constraints propagate.
 
 ## Creating References
@@ -127,6 +133,22 @@ resolving in the new table.
 A table can reference itself. Example from tutorial 11: a "Women" table with a
 "Mother" reference field pointing to the same table's "Name" field. This creates
 a tree structure within a single table.
+
+## Link Tables (m:n)
+
+Two tables are linked many-to-many through a third, the **link table**, whose records
+each pair one record of either side through two reference fields:
+
+```
+ Users <--user-- UserTags --tag--> Tags
+```
+
+- `find_link_tables(a, b)` lists the user tables that link `a` and `b`: a table, neither
+  `a` nor `b`, with a reference into each (for `a == b`, at least two references into `a`).
+  Other fields don't disqualify it. Order-independent; reads field metadata only.
+- `bulk_link_records!(link_table, ref_a, a_record, ref_b, b_records)` links one record of A
+  to many of B: one link record per pair not linked yet (idempotent), returning the new ones.
+  `ref_a` / `ref_b` must be reference fields (`ConditionsNotMet` otherwise).
 
 ## See Also
 

@@ -7,8 +7,8 @@
 # The gate is the AGPL's source offer: the page links the public release tags this build is made of, so a build
 # to publish is only made from exactly those - HEAD is the release tag v<version> and that tag is public, crymble-ui
 # (lib/crymble-ui) sits on its own public release tag, and neither tree has changes.
-# Both are release builds (crymble-web --release: the release flag, e.g. no CPU monitor), so a trial page is the
-# page that would be published. Needs the toolchain once: lib/crymble-ui/bin/crymble-web setup.
+# Both are release builds (crymble-web --release: LLVM-optimized, with the release flag - e.g. no CPU monitor), so a
+# trial page is the page that would be published. Needs the toolchain once: lib/crymble-ui/bin/crymble-web setup.
 set -euo pipefail
 
 die() { echo "web/build.sh: $*" >&2; exit 1; }
@@ -59,4 +59,6 @@ notices=bin/web/embrace/NOTICES
   fi
 } > "$notices.new"
 mv "$notices.new" "$notices"
+# a build to publish is one crymble-web says is for publication (a release build) - the gate's last word
+[ "$local_build" = 1 ] || "$CUI/bin/crymble-web" publishable embrace || die "the build is not for publication"
 echo "web/build.sh: bin/web/embrace/ - try it: $CUI/bin/crymble-web serve embrace"

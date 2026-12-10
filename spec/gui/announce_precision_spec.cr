@@ -2,7 +2,7 @@ require "spec"
 require "../../spec/spec_helper"
 require "../../src/gui/embrace"
 require "../../src/gui/cell"
-require "../../src/debug-helper"
+require "../support/table_helpers"
 require "../../src/constants"
 require "crymble-ui/testing/test_renderer"
 require "./support/fixtures"
@@ -74,6 +74,17 @@ end
 
 # Drive the REAL commit path: cursor, type, Enter. `on_text_input` alone does not commit, so
 # counting around it would measure an uncommitted cell (cell_multiline_spec, "authors a break in an EMPTY cell").
+# Layer passes that repainted their buffer WHOLE since `marks` was sampled (whole_repaint_marks): whole clears (a
+# texture-path layer) plus damage passes whose damage was the whole buffer (a VirtualMatrix's content layer) - each
+# counted per pass (LayerRenderer::Counters.whole_damage_passes)
+private def whole_repaints(r : CrymbleUI::Testing::TestRenderer, marks : {Int32, Int64}) : Int64
+    (r.layer_backend_clear_count - marks[0]).to_i64 + (CrymbleUI::LayerRenderer::Counters.whole_damage_passes - marks[1])
+end
+
+private def whole_repaint_marks(r : CrymbleUI::Testing::TestRenderer) : {Int32, Int64}
+    {r.layer_backend_clear_count, CrymbleUI::LayerRenderer::Counters.whole_damage_passes}
+end
+
 private def commit_edit(app, vm, rc, text : String) : Nil
     vm.set_cursor_from_cell(rc)
     text.each_char { |ch| vm.on_text_input(ch) }
@@ -145,9 +156,9 @@ end
 private def configure_pivot(shape : ShapeState) : Nil
     fl = shape.fieldlist.not_nil!
     _ = fl.size
-    cc = Table::Lazy::Fieldlist::ColumnIndices::Class.value
-    nc = Table::Lazy::Fieldlist::ColumnIndices::Name.value
-    lc = Table::Lazy::Fieldlist::ColumnIndices::Level.value
+    cc = Table::Lazy::Pivot::FieldlistColumns::Class.value
+    nc = Table::Lazy::Pivot::FieldlistColumns::Name.value
+    lc = Table::Lazy::Pivot::FieldlistColumns::Level.value
     kinds = {
         "Region"  => Table::Lazy::Pivot::Classes::Row.value.to_i64,
         "Quarter" => Table::Lazy::Pivot::Classes::Column.value.to_i64,
@@ -330,15 +341,24 @@ describe "announcement precision" do
         app = make_plain_app
         renderer = CrymbleUI::Testing::TestRenderer.new(1200, 800)
         renderer.settle_rendering(app)
-        shape = app.shapes.first
-        shape.mark_readonly_diff!
+        parent = app.shapes.first
+        parent_adapter = parent.matrix_adapter.not_nil!
+        commit_edit(app, parent_adapter.virtual_matrix.not_nil!, data_cell(parent_adapter), "changed") # an open commit with a parent
+        renderer.settle_rendering(app)
+        shape = parent.spawn_diff_shape.not_nil!
+        app.shapes << shape
+        app.request_rebuild
+        renderer.settle_rendering(app)
         adapter = shape.matrix_adapter.not_nil!
-        rc = data_cell(adapter)
+        rc = data_cell(adapter) # the changed record: the diff shows only it
         before = adapter.cell_read(rc).to_s
+        refused = [] of String
+        adapter.on_refused = ->(message : String) { refused << message; nil }
 
         adapter.probe_reset
         adapter.cell_assign(rc[0], rc[1], "nope")
 
+        refused.size.should eq(1) # the write was asked for, and its refusal reached the handler
         adapter.probe_all.should eq(0)
         adapter.probe_cell.should eq(0)
         adapter.cell_read(rc).to_s.should eq(before)
@@ -382,7 +402,7 @@ describe "announcement precision" do
         adapter.probe_all.should eq(1)
 
         adapter.probe_reset
-        shape.filter_add(0, shape.column_distinct_values(0).map(&.[0]).to_set)
+        shape.filter_add(shape.column_id(0), shape.column_distinct_values(0).map(&.[0]).to_set)
         shape.update(true)
         adapter.probe_cell.should eq(0)
         adapter.probe_all.should be >= 1
@@ -495,19 +515,19 @@ describe "announcement precision" do
 
     it "clears fewer layers for a per-cell edit than for a structural one (the actual win)" do
         # Comparative, not absolute: the same edit in an alias-free Shape vs in a joined one.
-        # invalidate_all! runs clear_all_vm_layers_for_invalidate (five buffer clears + a full
-        # repaint); invalidate_cell! does not. That difference IS this task's saving — widget
-        # churn is unchanged, because the co-firing rebuild dominates either way.
+        # invalidate_all! runs clear_all_vm_layers_for_invalidate (the grid's layers repainted whole:
+        # cleared, or on its content layer whole damage); invalidate_cell! does not. That difference IS
+        # this task's saving — widget churn is unchanged, because the co-firing rebuild dominates either way.
         plain = make_plain_app
         r1 = CrymbleUI::Testing::TestRenderer.new(1200, 800)
         r1.settle_rendering(plain)
         a1 = plain.shapes.first.matrix_adapter.not_nil!
         v1 = a1.virtual_matrix.not_nil!
         rc1 = data_cell(a1)
-        before1 = r1.layer_backend_clear_count
+        marks1 = whole_repaint_marks(r1)
         commit_edit(plain, v1, rc1, "Cheap")
         r1.settle_rendering(plain)
-        per_cell_clears = r1.layer_backend_clear_count - before1
+        per_cell_clears = whole_repaints(r1, marks1)
 
         joined = make_joined_app
         r2 = CrymbleUI::Testing::TestRenderer.new(1200, 800)
@@ -518,10 +538,10 @@ describe "announcement precision" do
         a2 = sh2.matrix_adapter.not_nil!
         v2 = a2.virtual_matrix.not_nil!
         rc2 = Fixtures.cell_showing(a2, "USA")
-        before2 = r2.layer_backend_clear_count
+        marks2 = whole_repaint_marks(r2)
         commit_edit(joined, v2, rc2, "Mars")
         r2.settle_rendering(joined)
-        structural_clears = r2.layer_backend_clear_count - before2
+        structural_clears = whole_repaints(r2, marks2)
 
         sh2.alias_free?.should be_false        # the two arms really did take different paths
         plain.shapes.first.alias_free?.should be_true

@@ -3,7 +3,7 @@
 require "spec"
 require "../../spec/spec_helper"
 require "../../src/gui/embrace"
-require "../../src/debug-helper"
+require "../support/table_helpers"
 require "../../src/constants"
 require "crymble-ui/testing/test_renderer"
 require "./support/fixtures"
@@ -93,11 +93,13 @@ describe "Cache validation — embrace scenarios" do
     # user-reported blank-rank bug never triggers. Shrinking the Shape panel
     # forces the same 1-row overflow condition from /tmp/2026-04-22_06-51.png.
     around_all do |example|
-        ENV["EMBRACE_SHAPE_PANEL_WIDTH"] = "680"
-        ENV["EMBRACE_SHAPE_PANEL_HEIGHT"] = "550"
-        example.run
-        ENV.delete("EMBRACE_SHAPE_PANEL_WIDTH")
-        ENV.delete("EMBRACE_SHAPE_PANEL_HEIGHT")
+        saved_panel_size = EmbraceApp.shape_panel_size
+        EmbraceApp.shape_panel_size = {680.0, 550.0}
+        begin
+            example.run
+        ensure
+            EmbraceApp.shape_panel_size = saved_panel_size
+        end
     end
 
     # S0: baseline — a clean render must be pixel-identical in cached and
@@ -124,14 +126,14 @@ describe "Cache validation — embrace scenarios" do
 
         distinct = shape.column_distinct_values(project_col.not_nil!)
         all_values = distinct.map(&.[0]).to_set
-        shape.filter_add(project_col.not_nil!, all_values)
+        shape.filter_add(shape.column_id(project_col.not_nil!), all_values)
         app.request_rebuild
         renderer.settle_rendering(app)
 
         with_cv_check do
             # Mirror the user's exact sequence: type "c" in the search, then
             # deselect Curiosity, then wheel-scroll Perspective DOWN.
-            app.commit_filter_search({shape.id, project_col.not_nil!}, "c")
+            app.commit_filter_search({shape.id, shape.column_id(project_col.not_nil!)}, "c")
             app.request_rebuild
             renderer.settle_rendering(app)
 
@@ -140,7 +142,7 @@ describe "Cache validation — embrace scenarios" do
             end
             curiosity.should_not be_nil
             remaining = all_values.reject { |v| v == curiosity }.to_set
-            shape.filter_set_values(project_col.not_nil!, remaining)
+            shape.filter_set_values(shape.column_id(project_col.not_nil!), remaining)
             app.request_rebuild
             renderer.settle_rendering(app)
 
@@ -172,7 +174,7 @@ describe "Cache validation — embrace scenarios" do
         all_values = shape.column_distinct_values(project_col).map(&.[0]).to_set
 
         with_cv_check do
-            shape.filter_add(project_col, all_values)
+            shape.filter_add(shape.column_id(project_col), all_values)
             app.request_rebuild
             renderer.settle_rendering(app)
         end
@@ -186,12 +188,12 @@ describe "Cache validation — embrace scenarios" do
         shape = app.shapes.first
         project_col = shape.column_names.index("Project_Project") || shape.column_names.index("Project")
         next if project_col.nil?
-        shape.filter_add(project_col, shape.column_distinct_values(project_col).map(&.[0]).to_set)
+        shape.filter_add(shape.column_id(project_col), shape.column_distinct_values(project_col).map(&.[0]).to_set)
         app.request_rebuild
         renderer.settle_rendering(app)
 
         with_cv_check do
-            app.commit_filter_search({shape.id, project_col}, "c")
+            app.commit_filter_search({shape.id, shape.column_id(project_col)}, "c")
             app.request_rebuild
             renderer.settle_rendering(app)
         end
@@ -260,7 +262,7 @@ describe "Cache validation — embrace scenarios" do
         end
     end
 
-    # S8: scroll past one buffer boundary — exercises blit_shift level.
+    # S8: scroll past one buffer boundary — the recenter (a move of the buffer and its record).
     pending "S8 scroll past buffer boundary"
 
     # S9: a committed CELL EDIT stays pixel-clean. Until this scenario existed, S0-S8

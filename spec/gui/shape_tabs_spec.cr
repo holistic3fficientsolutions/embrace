@@ -2,10 +2,11 @@ require "spec"
 require "../../spec/spec_helper"
 require "../../src/gui/embrace"
 require "../../src/gui/cell"
-require "../../src/debug-helper"
+require "../support/table_helpers"
 require "../../src/constants"
 require "crymble-ui/testing/test_renderer"
 require "./support/fixtures"
+require "./support/embrace_ui"
 
 include Persistency
 
@@ -16,9 +17,9 @@ include Persistency
 # the same frame. That is what makes a screenshot or a video teach, and it is why the config was
 # never tucked away in the first place.
 #
-# OFF puts config on its own tab and gives the perspective the whole panel. History stays
-# outside the tabs either way: it is navigation, and its effect on the perspective is as
-# immediate as the configurator's.
+# OFF puts config on its own tab and gives the perspective the whole panel. The history goes on the
+# Config tab with the rest (one scrollbar for everything); its chords (Alt+Left / Alt+Right) are the
+# Shape panel's actions, so they keep stepping the history with the perspective in front.
 private def make_app : Tuple(EmbraceApp, CrymbleUI::Testing::TestRenderer)
     app = Fixtures.app(<<-EOT, title: "N")[0]
         Notes
@@ -343,14 +344,14 @@ describe "Shape config on one page" do
     end
 
     it "still fires the Shape's keyboard shortcuts in tab mode" do
-        # Shortcuts are registered at build time and dispatched by PANEL, so restructuring a
+        # Shortcuts follow their widgets into the live tree and are dispatched by PANEL, so restructuring a
         # panel's body into tabs must not disturb which panel a shortcut belongs to. ^R (Add
-        # record) is declared in the Shape's own menubar, outside the tab strip; the config
-        # tab's own widgets are covered by crymble-ui's tabs_spec, which pins that a hidden
-        # page's shortcuts keep firing.
-        # The manager has to exist BEFORE the tree is built: the DSL registers shortcuts as it
-        # builds, so installing it afterwards would leave it empty and the example would prove
-        # nothing.
+        # record) is declared in the Shape's own menubar, outside the tab strip. The Config tab's
+        # own buttons do not act while it is hidden; the history's chords are the panel's actions
+        # (the example "steps the history by the panel's Alt+Left / Alt+Right ...").
+        # The example holds its own manager from the start, so the press below goes to the one
+        # the tree registered with (a manager installed later takes the live tree's shown
+        # shortcuts too: crymble-ui, Widget.shortcut_manager=).
         manager = CrymbleUI::ShortcutManager.new
         CrymbleUI::Widget.shortcut_manager = manager
         app, renderer = make_app
@@ -362,13 +363,8 @@ describe "Shape config on one page" do
         panel = app.find(shape.id).not_nil!
 
         event = SF::Event::KeyPressedEvent.new
-        {% if flag?(:darwin) %}
-            event.system = true
-            event.control = false
-        {% else %}
-            event.control = true
-            event.system = false
-        {% end %}
+        event.control = true
+        event.system = false
         event.alt = false
         event.shift = false
         event.code = SF::Keyboard::Key::R
@@ -376,6 +372,40 @@ describe "Shape config on one page" do
         manager.handle_key_event(event, panel).should be_true
         renderer.settle_rendering(app)
         adapter.get_scrollorder[0].size.should be > rows_before
+    end
+
+    # Tab mode puts the history on the Config tab. With the perspective in front, the history's chords are the Shape
+    # panel's own actions (Alt+Left / Alt+Right, registered for the panel: EmbraceApp#build_shape), so they step the
+    # history as on one page - a property of the panel, not of the hidden buttons, which do not act (crymble-ui: a
+    # widget that is not shown does not act). Mutation: drop the panel's Alt+Left registration.
+    it "steps the history by the panel's Alt+Left / Alt+Right while the perspective is in front; the hidden buttons do not" do
+        app, renderer = make_app
+        ui = EmbraceUI.new(app, renderer: renderer)
+        shape = app.shapes.first
+        ui.shape_menu(shape, :commit)
+        toggle_tabs(app, renderer)
+        perspective_in_front = -> { ui.find("shape_tabs_#{shape.id}").as(CrymbleUI::Tabs).active.should eq(0) }
+        perspective_in_front.call # the regime: the Config tab, and the history on it, hidden
+        start = ui.history_position(shape)
+
+        back_button = ui.find("hist_back_#{shape.id}")
+        back_button.enabled?.should be_true # the regime: enabled, only hidden
+        back_button.trigger_click.should be_false
+        ui.history_position(shape).should eq(start)
+
+        ui.press("Alt+Left", on: ui.grid(shape))
+        back = ui.history_position(shape)
+        back.should_not eq(start)
+        perspective_in_front.call
+
+        forward_button = ui.find("hist_fwd_#{shape.id}")
+        forward_button.enabled?.should be_true
+        forward_button.trigger_click.should be_false
+        ui.history_position(shape).should eq(back)
+
+        ui.press("Alt+Right", on: ui.grid(shape))
+        ui.history_position(shape).should eq(start)
+        perspective_in_front.call
     end
 
     it "switches back to one page when switched on again" do

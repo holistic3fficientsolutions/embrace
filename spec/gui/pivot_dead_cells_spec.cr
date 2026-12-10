@@ -1,3 +1,5 @@
+require "spec"
+require "../../spec/spec_helper"
 require "./support/embrace_ui"
 
 # Every cell of a pivot answers what column it shows - its name and its column's logical key - and a DEAD cell (an
@@ -34,7 +36,7 @@ private def all_cities(rows, columns, aggregates, filter = false) : {EmbraceApp,
     all = {"People", "Home", "Cities", "(Show all records?)"}
     ui.select_field(shape, *all) unless ui.configurator_selected?(shape, *all)
     Fixtures.pivot(shape, rows, columns, aggregates)
-    shape.filter_add(1, Set{"Al".as(Cell)}) if filter
+    shape.filter_add(shape.column_id(1), Set{"Al".as(Cell)}) if filter
     {ui.app, shape}
 end
 
@@ -61,7 +63,7 @@ describe "every cell of a pivot, dead ones included" do
     it "filtered to one region" do
         app, shape = sales do |s|
             Fixtures.pivot(s, ["Region"], ["Quarter"], ["Amount"])
-            s.filter_add(1, Set{"north".as(Cell)})
+            s.filter_add(s.column_id(1), Set{"north".as(Cell)})
         end
         answers(app, shape).should eq(["/ | Quarter/7 | Quarter/7",
                                        "Region/6 | Amount/8 | Amount/8"])

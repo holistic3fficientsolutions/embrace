@@ -1,3 +1,5 @@
+require "json"
+require "compress/zlib"
 require "./fixtures"
 require "crymble-ui/testing/driver"
 
@@ -24,6 +26,98 @@ require "crymble-ui/testing/driver"
 # be referenced by several fields of one table, so an inward hop names the referencing field too.
 
 class EmbraceUI
+    # The Driver every act of these helpers - and of a spec through `ui.ui` - goes through. A user acts only on what
+    # the screen shows (crymble-ui: a widget that is not shown does not act), so before an act its target is REVEALED
+    # as a user reveals it: outermost first, a section that keeps it collapsed opened by a click on its header, a tab
+    # strip that keeps its page hidden switched by a click on that page's tab - the Driver's own clicks, never around
+    # them. What to open is derived from the target's chain (Widget#acts_within, Widget#shows?), so no spec names it.
+    # Only an act reveals: a read (can_drop?, text, checked?, cell_text, ...) answers for the screen as it is.
+    class Driver < CrymbleUI::Testing::Driver
+        def click(id : String) : Nil
+            super(reveal(id))
+        end
+
+        def right_click(id : String) : Nil
+            super(reveal(id))
+        end
+
+        def drag(id : String, onto target_id : String) : Nil
+            super(reveal(id), onto: reveal(target_id))
+        end
+
+        def type(id : String, text : String) : Nil
+            super(reveal(id), text)
+        end
+
+        def press(chord : String, on id : String? = nil) : Nil
+            super(chord, on: id.try { |target| reveal(target) })
+        end
+
+        def hover(id : String) : Nil
+            super(reveal(id))
+        end
+
+        def wheel(id : String, notches : Float64, ctrl : Bool = false, shift : Bool = false) : Nil
+            super(reveal(id), notches, ctrl, shift)
+        end
+
+        def focus_cell(matrix_id : String, row : Int32, col : Int32) : Nil
+            super(reveal(matrix_id), row, col)
+        end
+
+        def click_cell(matrix_id : String, row : Int32, col : Int32) : Nil
+            super(reveal(matrix_id), row, col)
+        end
+
+        def double_click_cell(matrix_id : String, row : Int32, col : Int32) : Nil
+            super(reveal(matrix_id), row, col)
+        end
+
+        def right_click_cell(matrix_id : String, row : Int32, col : Int32) : Nil
+            super(reveal(matrix_id), row, col)
+        end
+
+        def drag_cell(matrix_id : String, row : Int32, col : Int32, onto : {String, Int32, Int32}) : Nil
+            super(reveal(matrix_id), row, col, onto: {reveal(onto[0]), onto[1], onto[2]})
+        end
+
+        # THE REVEAL: while something up the target's chain keeps it hidden, the outermost such container is opened
+        # through its own handle; each click may rebuild the tree, so the chain is read afresh after it. Returns `id`.
+        def reveal(id : String) : String
+            opened = [] of String
+            while hidden = outermost_hidden(find(id))
+                handle = handle_of(*hidden, id)
+                raise ArgumentError.new("clicking \"#{handle}\" did not reveal \"#{id}\"") if opened.includes?(handle)
+                opened << handle
+                click(handle)
+            end
+            id
+        end
+
+        # The outermost {container, child} of `widget`'s chain where the container keeps the child hidden
+        private def outermost_hidden(widget : CrymbleUI::Widget) : {CrymbleUI::Widget, CrymbleUI::Widget}?
+            found = nil
+            node = widget
+            while up = node.acts_within
+                parent = node.parent
+                found = {parent, node} if parent && !parent.shows?(node)
+                node = up
+            end
+            found
+        end
+
+        # The id of what a user clicks to make `container` show `child`: a section's header, a page's tab
+        private def handle_of(container : CrymbleUI::Widget, child : CrymbleUI::Widget, id : String) : String
+            own = container.id || raise ArgumentError.new("\"#{id}\" is hidden by a #{container.class.name} with no id")
+            case container
+            when CrymbleUI::TreeNode then "#{own}_header"
+            when CrymbleUI::Tabs     then "#{own}_tab_#{container.pages.index!(&.same?(child))}"
+            else
+                raise ArgumentError.new("\"#{id}\" is hidden by #{container.class.name} \"#{own}\", which has no handle known here")
+            end
+        end
+    end
+
     # One inward hop of a name path: the referencing table and its field that points back.
     record Inward, table : String, via : String do
         def to_s(io : IO) : Nil
@@ -33,14 +127,15 @@ class EmbraceUI
 
     alias Segment = String | Inward
 
-    getter ui : CrymbleUI::Testing::Driver
+    getter ui : Driver
     delegate click, right_click, drag, type, press, keys, text, present?, enabled?, checked?, focused_id,
         find, advance, hover, renderer, to: @ui
 
     # Drive this app. A spec that built its app with Fixtures keeps its renderer size here, and reads
-    # `ui.renderer` - never a second renderer on one app.
-    def initialize(@app : EmbraceApp, width : Int32 = 1400, height : Int32 = 1000)
-        @ui = CrymbleUI::Testing::Driver.new(@app, width, height)
+    # `ui.renderer` - never a second renderer on one app: a spec that settled the app with its own renderer passes it.
+    def initialize(@app : EmbraceApp, width : Int32 = 1400, height : Int32 = 1000,
+                   renderer : CrymbleUI::Testing::TestRenderer? = nil)
+        @ui = Driver.new(@app, width, height, renderer)
     end
 
     def app : EmbraceApp
@@ -100,8 +195,11 @@ class EmbraceUI
         raise ArgumentError.new("the context menu is still open after Escape") if @ui.present?("context_menu")
     end
 
-    DIALOG_KINDS = {load: "dirbrowser_", save_as: "dirbrowser_", rename: "renamer_", create: "creator_",
+    DIALOG_KINDS = {load: "dirbrowser_", save_as: "dirbrowser_", rename: "creator_", create: "creator_",
                     import: "importtable_", add_field: "addfield_", factor_out: "factorout_"}
+
+    # A rename and a create are both a Creator: the user tells them apart by the "Old name: ..." row only a rename shows.
+    CREATOR_KINDS = {rename: true, create: false}
 
     # The one open dialog of this kind - load, save_as, rename, create, import, add_field, factor_out.
     def dialog(kind : Symbol, & : Dialog ->) : Nil
@@ -111,7 +209,11 @@ class EmbraceUI
         rescue ex : ArgumentError
             raise ArgumentError.new("no single :#{kind} dialog is open (#{ex.message})")
         end
-        yield Dialog.new(@ui, widget.id.not_nil!)
+        id = widget.id.not_nil!
+        if (rename = CREATOR_KINDS[kind]?) && @ui.text(id).includes?("Old name: ") != rename
+            raise ArgumentError.new("no single :#{kind} dialog is open (the open #{prefix} dialog is a #{rename ? "create" : "rename"})")
+        end
+        yield Dialog.new(@ui, id)
     end
 
     # A dialog's parts by name: d.type(:name, "x"), d.click(:ok), d.press(:name, "Enter"), d.open_file("sub/x.embrace").
@@ -119,7 +221,7 @@ class EmbraceUI
         # The dialog's panel id
         getter id : String
 
-        def initialize(@ui : CrymbleUI::Testing::Driver, @id : String)
+        def initialize(@ui : EmbraceUI::Driver, @id : String)
         end
 
         def click(part : Symbol) : Nil
@@ -175,7 +277,15 @@ class EmbraceUI
     # Bring that question to the front as a user can: by its title bar, or - all of it covered (a question asked
     # from a Shape is behind it once the Shape is used again) - by Ctrl+Tab. Raises when neither reaches it.
     def bring_forward(text : String) : Nil
-        id = question(text).id.not_nil!
+        bring_panel_forward(question(text).id.not_nil!, "the question \"#{text}\"")
+    end
+
+    # Bring that dialog to the front, the same way.
+    def bring_forward(dialog : Dialog) : Nil
+        bring_panel_forward(dialog.id, "the dialog #{dialog.id}")
+    end
+
+    private def bring_panel_forward(id : String, what : String) : Nil
         begin
             @ui.press_title(id)
         rescue ArgumentError
@@ -185,7 +295,7 @@ class EmbraceUI
             end
         end
         front = @app.root.not_nil!.find_topmost_panel.try(&.id)
-        raise ArgumentError.new("could not bring the question \"#{text}\" forward (front: #{front})") unless front == id
+        raise ArgumentError.new("could not bring #{what} forward (front: #{front})") unless front == id
     end
 
     # A question's :ok / :cancel button id - to compare with focused_id.
@@ -265,14 +375,19 @@ class EmbraceUI
         configurator_field(shape, *path)
     end
 
+    # A configurator row's selection box - for a key pressed on it (Space).
+    def configurator_select_box(shape : ShapeState, *path : Segment) : String
+        "cfg_sel_#{shape.id}_#{key(shape, path)}"
+    end
+
     # Tick or untick a configurator row's selection box.
     def select_field(shape : ShapeState, *path : Segment) : Nil
-        @ui.click("cfg_sel_#{shape.id}_#{key(shape, path)}")
+        @ui.click(configurator_select_box(shape, *path))
     end
 
     # Whether a configurator row's selection box is ticked - read from the box the user sees.
     def configurator_selected?(shape : ShapeState, *path : Segment) : Bool
-        @ui.checked?("cfg_sel_#{shape.id}_#{key(shape, path)}")
+        @ui.checked?(configurator_select_box(shape, *path))
     end
 
     def expand(shape : ShapeState, *path : Segment) : Nil
@@ -337,6 +452,51 @@ class EmbraceUI
     def type_into_cell(shape : ShapeState, rank : Int32, field : String | Tuple, text : String) : Nil
         type_in_cell(shape, rank, field, text)
         @ui.press("Enter", on: grid(shape))
+    end
+
+    # Rest the mouse on the cell of the record with this Rank and this field: the app's real hover path
+    # (App#update_hover) at the centre of the cell's widget, as crymble-ui's Driver#hover hovers a widget - which
+    # refuses a grid, since a grid hovers by position. The pointer then stays there until a later act that moves the mouse (a Driver hover, a click, a drag) takes it elsewhere.
+    # Raises when the cell is out of view or something else sits on top of it.
+    def hover_cell(shape : ShapeState, rank : Int32, field : String | Tuple) : Nil
+        r, c = cell(shape, rank, field)
+        rest_on(grid(shape), {r, c}, "Shape '#{table_of(shape)}'")
+    end
+
+    # Rest the mouse, as hover_cell does, on the cell (row, col) of a grid that is not a Shape's - a dialog's file
+    # list: d.part(:files).
+    def hover_grid_cell(grid_id : String, row : Int32, col : Int32) : Nil
+        rest_on(grid_id, {row, col}, "grid \"#{grid_id}\"")
+    end
+
+    private def rest_on(grid_id : String, rc : {Int32, Int32}, what : String) : Nil
+        vm = find(grid_id).as(CrymbleUI::VirtualMatrix)
+        shown = vm.widget_showing(rc) || raise ArgumentError.new("#{what} does not show cell #{rc[0]},#{rc[1]}")
+        at = shown.viewport_bounds.center
+        node = @app.root.try(&.hit_test(at))
+        while node && !node.same?(vm)
+            node = node.parent
+        end
+        raise ArgumentError.new("cell #{rc[0]},#{rc[1]} of #{what} is covered at its centre") unless node
+        @pointer = at
+        @app.update_hover(at)
+        @ui.settle
+    end
+
+    # Where hover_cell (or hover_grid_cell) left the mouse resting. Only they set it: the app keeps its own last mouse
+    # position private, so a later act that moves the mouse - a Driver hover, a click or a drag - leaves this point
+    # behind, and cell_under_pointer answers for where hover_cell put the mouse, not for where it is.
+    @pointer : CrymbleUI::Vec2? = nil
+
+    # The record's cell, as {Rank, field}, that the Shape's grid DRAWS under the resting mouse (hover_cell) - read
+    # from where its cells are drawn now, so after a change of the grid it is the cell that moved under the mouse,
+    # whatever the columns' widths; nil where the grid draws no cell there. The grid may lie behind another panel.
+    # Valid while the mouse rests where hover_cell left it: only keys and the clock since (see @pointer).
+    def cell_under_pointer(shape : ShapeState) : {Int32, String}?
+        at = @pointer || raise ArgumentError.new("the mouse rests on no cell yet - hover_cell first")
+        vm = find(grid(shape)).as(CrymbleUI::VirtualMatrix)
+        vm.active_cells.each { |(r, c), drawn| return record_cell(shape, r, c) if drawn.viewport_bounds.contains_point(at) }
+        nil
     end
 
     # What the grid shows in that cell.
@@ -511,11 +671,19 @@ class EmbraceUI
         @ui.click_cell(grid(shape), r, c)
     end
 
+    # Type into the pivot cell named by its row and column headers, as type_into_pivot_cell below does.
+    def type_into_pivot_cell(shape : ShapeState, *, rows : Array(String), cols : Array(String), text : String) : Nil
+        type_at(shape, pivot_cell(shape, PivotCell.new(rows, cols)), text)
+    end
+
     # Type into that pivot cell as a user does: a real click on it, the keys to whatever then holds the keyboard
     # (never focused by the harness), and Enter.
     def type_into_pivot_cell(shape : ShapeState, rows : Array(String), field : String | Tuple, text : String) : Nil
-        r, c = pivot_cell(shape, rows, field)
-        @ui.click_cell(grid(shape), r, c)
+        type_at(shape, pivot_cell(shape, rows, field), text)
+    end
+
+    private def type_at(shape : ShapeState, at : {Int32, Int32}, text : String) : Nil
+        @ui.click_cell(grid(shape), at[0], at[1])
         @ui.type(text)
         @ui.press("Enter")
     end
@@ -541,6 +709,153 @@ class EmbraceUI
         when :forward then act("hist_fwd_#{shape.id}", "Shape '#{table_of(shape)}' shows no history buttons")
         else               raise ArgumentError.new("a history step is :back or :forward, not :#{step}")
         end
+    end
+
+    # === Arrangement ===
+
+    # The field list arranged - rows, columns and aggregates, as dragging the fields there does - and the grid
+    # refreshed.
+    def arrange(shape : ShapeState, rows : Array(String), columns = [] of String, aggregates = [] of String) : Nil
+        Fixtures.pivot(shape, rows, columns, aggregates)
+        Fixtures.refresh(@app, renderer, shape)
+    end
+
+    # === Filters ===
+    # A filter is named by its column, as the Filter section names it: "Age", "Home ► Cities:Country". Every act opens
+    # the Filter section first when it is closed.
+
+    # "Add filter: <field>" clicked: a filter on the field with every value ticked.
+    def add_filter(shape : ShapeState, field : String) : Nil
+        buttons = filter_widgets(shape, "filter_add_").select { |w| w.is_a?(CrymbleUI::Button) && w.as(CrymbleUI::Button).text == field }
+        one(shape, buttons, "\"Add filter:\" button", field.inspect, "The Filter section offers") do
+            filter_widgets(shape, "filter_add_").compact_map { |w| w.as?(CrymbleUI::Button).try(&.text) }
+        end.tap { |button| @ui.click(button.id.not_nil!) }
+    end
+
+    # A filter's checkbox for the value showing this text ("Graz", "(empty)") clicked: ticked if it was not, else
+    # unticked.
+    def toggle_filter_value(shape : ShapeState, field : String, shown : String) : Nil
+        boxes = value_boxes(shape, field)
+        one(shape, boxes.select(&.text.starts_with?("#{shown} (")), "filter value", shown.inspect, "The filter on #{field} lists") do
+            boxes.map(&.text)
+        end.tap { |box| @ui.click(box.id.not_nil!) }
+    end
+
+    # A filter's "all" box clicked: unticks every value it lists when all are ticked, else ticks them all.
+    def toggle_filter_all(shape : ShapeState, field : String) : Nil
+        @ui.click(filter_part(shape, field, "filter_all_"))
+    end
+
+    # Text typed into a filter's search box, as a user types it; the boxes narrow once typing pauses (the debounce).
+    def search_filter(shape : ShapeState, field : String, text : String) : Nil
+        @ui.type(filter_part(shape, field, "filter_search_"), text)
+        @ui.advance(1.0)
+    end
+
+    # Every value box of a filter, as the Filter section shows it: {label, ticked} in the order listed. Their number is
+    # checked against the "all (n)" box's count, so a section that lists nothing cannot pass for one with no values.
+    def filter_boxes(shape : ShapeState, field : String) : Array({String, Bool})
+        boxes = value_boxes(shape, field).map { |box| {box.text, @ui.checked?(box.id.not_nil!)} }
+        all = @ui.text(filter_part(shape, field, "filter_all_"))
+        listed = all[/\Aall \((\d+)/, 1].to_i
+        raise ArgumentError.new("the filter on #{field} counts #{listed} values (#{all.inspect}) but lists #{boxes.size}") unless listed == boxes.size
+        boxes
+    end
+
+    private def value_boxes(shape : ShapeState, field : String) : Array(CrymbleUI::Checkbox)
+        filter_row(shape, field).find_all { |w| w.is_a?(CrymbleUI::Checkbox) && (w.id.try(&.starts_with?("filter_value_")) || false) }
+            .map(&.as(CrymbleUI::Checkbox))
+    end
+
+    # The text a filter's search box shows.
+    def filter_search_text(shape : ShapeState, field : String) : String
+        @ui.text(filter_part(shape, field, "filter_search_"))
+    end
+
+    # The fields the Filter section shows a filter on, in its order - read from each filter's remove button.
+    def filters(shape : ShapeState) : Array(String)
+        filter_widgets(shape, "filter_remove_").compact_map { |w| w.as?(CrymbleUI::Button).try(&.text[/\Aremove “(.*)” filter\z/, 1]?) }
+    end
+
+    # The plain texts the Filter section shows, in tree order: "Add filter:", and "(no filters — all rows visible)"
+    # while it lists no filter.
+    def filter_notes(shape : ShapeState) : Array(String)
+        @ui.find("filter_#{shape.id}").find_all { |w| w.is_a?(CrymbleUI::Text) }.map(&.as(CrymbleUI::Text).text)
+    end
+
+    # Whether the Filter section offers "Clear all".
+    def clear_all_offered?(shape : ShapeState) : Bool
+        !filter_widgets(shape, "filter_clear_").empty?
+    end
+
+    # A filter's row in the Filter section: the one its remove button names the field in; raises naming the filters
+    # there are. Found by what the user reads, so no column number of the app's decides which filter a spec acts on.
+    private def filter_row(shape : ShapeState, field : String) : CrymbleUI::Widget
+        rows = filter_widgets(shape, "filter_row_").select do |row|
+            row.find_all { |w| w.as?(CrymbleUI::Button).try(&.text.==("remove “#{field}” filter")) || false }.size == 1
+        end
+        return rows.first if rows.size == 1
+        present = filters(shape)
+        raise ArgumentError.new("Shape '#{table_of(shape)}' has no filter on #{field}; filters: #{present.empty? ? "none" : present.join(", ")}")
+    end
+
+    # The id of a filter row's part: its "all" box, its search box.
+    private def filter_part(shape : ShapeState, field : String, prefix : String) : String
+        parts = filter_row(shape, field).find_all { |w| w.id.try(&.starts_with?(prefix)) || false }
+        one(shape, parts, prefix, field, "The filter's parts") { parts.compact_map(&.id) }.id.not_nil!
+    end
+
+    # The Filter section's widgets of the Shape whose id starts so, in tree order.
+    private def filter_widgets(shape : ShapeState, prefix : String) : Array(CrymbleUI::Widget)
+        @app.find_all { |w| (id = w.id) && id.starts_with?(prefix) && id.ends_with?("_#{shape.id}") || false }
+    end
+
+    # === What the user sees of the document ===
+
+    # What Save writes, canonical: the document's JSON with its keys sorted and its empty objects dropped - a first
+    # read of a never-written cell adds an empty entry to the store's maps, and that is no change of the document.
+    def saved_document : String
+        path = File.tempname("embrace_ui", ".embrace")
+        @app.save_document(path) || raise ArgumentError.new("Save failed: #{status}")
+        json = File.open(path) { |f| Compress::Zlib::Reader.open(f, &.gets_to_end) }
+        canonical(JSON.parse(json)).to_json
+    ensure
+        path.try { |p| File.delete?(p) }
+    end
+
+    private def canonical(any : JSON::Any) : JSON::Any?
+        if hash = any.as_h?
+            kept = hash.keys.sort.compact_map { |k| canonical(hash[k]).try { |v| {k, v} } }.to_h
+            kept.empty? ? nil : JSON::Any.new(kept)
+        elsif array = any.as_a?
+            JSON::Any.new(array.map { |v| canonical(v) || JSON::Any.new({} of String => JSON::Any) })
+        else
+            any
+        end
+    end
+
+    # What Save writes, but the global id each LID gets at random ("y"): what two apps given the same gestures write
+    # alike - the oracle comparing one app's document with another's.
+    def saved_data : Hash(String, JSON::Any)
+        JSON.parse(saved_document).as_h.reject("y")
+    end
+
+    # The window's title as the app builds it now (a save renames it and clears its unsaved "*" at the next rebuild).
+    def window_title : String
+        @app.request_rebuild
+        @ui.settle
+        @app.root.as(CrymbleUI::Window).title
+    end
+
+    # A Shape's grid as Edit > Copy as TSV puts it on the clipboard.
+    def copied(shape : ShapeState) : String
+        shape_menu(shape, :copy_tsv)
+        CrymbleUI::Widget.clipboard.text.to_s
+    end
+
+    # A Shape's position in its history, as its History section shows it ("2/2 (open)").
+    def history_position(shape : ShapeState) : String
+        @ui.text("hist_pos_#{shape.id}")
     end
 
     # An act the app refuses: its exception reaches the status bar, as real input's does, and must

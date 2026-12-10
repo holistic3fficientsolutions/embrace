@@ -1,3 +1,5 @@
+require "spec"
+require "../../spec/spec_helper"
 require "./support/embrace_ui"
 
 # Where a Shape opens: one step (20 px right and down) past the newest open Shape, as far as the window has room

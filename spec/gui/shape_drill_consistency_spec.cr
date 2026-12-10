@@ -1,9 +1,10 @@
 require "spec"
 require "../../spec/spec_helper"
 require "../../src/gui/shape"
-require "../../src/debug-helper"
+require "../support/table_helpers"
 require "../../src/constants"
 require "./support/fixtures"
+require "./support/embrace_ui"
 
 include Persistency
 
@@ -69,7 +70,7 @@ end
 # infer which filter value is on Region and which is on Product by probing
 # against the set of known-possible values {north, south, widget, gadget}.
 private def drilled_filters(drilled : ShapeState, hash : LidHash) : {String, String}
-    # The filter_state's column_index is a VT column index, not a persistency
+    # The filter_state's column_id is the VT's stable column id, not a persistency
     # FieldLID. Disambiguate purely by the value's domain.
     region_val : String = ""
     product_val : String = ""
@@ -88,6 +89,43 @@ end
 # from either side (primary or drill), and edits inside the drill shouldn't
 # trigger invariant violations.
 # ==========================================================================
+
+# The Sales table in an app, grouped by Region and Product, and the Shape drilled from its north/widget cell (two
+# records: Ranks 1 and 5) - as a user drills, Enter on the drill-down cell.
+private SALES = <<-EOT
+    Sales
+    Region | Product | Amount
+    north | widget | 10
+    south | widget | 20
+    north | gadget | 30
+    south | gadget | 40
+    north | widget | 50
+    south | widget | 60
+    north | gadget | 70
+    south | gadget | 80
+    EOT
+
+private def drilled_sales : {EmbraceUI, ShapeState}
+    CrymbleUI::Widget.clipboard = CrymbleUI::Testing::TestClipboard.new
+    ui = EmbraceUI.tables(SALES)
+    s = ui.shape("Sales")
+    ui.arrange(s, ["Region", "Product"], aggregates: ["Amount"])
+    ui.pivot_text(s, ["north", "widget"], field: "Amount").should eq("#2/Σ60")
+    ui.click_pivot_cell(s, ["north", "widget"], "Amount")
+    ui.press_in_grid(s, "Enter")
+    ui.app.shapes.size.should eq(2)
+    {ui, ui.app.shapes.last}
+end
+
+# The same gesture in an undrilled Shape laid out as a drilled one is (the detail layout), for the document
+# oracle: a drill filter's tick is a perspective, so the data must come out the same.
+private def undrilled_sales(& : EmbraceUI, ShapeState ->) : Hash(String, JSON::Any)
+    ui = EmbraceUI.tables(SALES)
+    s = ui.shape("Sales")
+    ui.arrange(s, ["Rank"], aggregates: ["Region", "Product", "Amount"])
+    yield ui, s
+    ui.saved_data
+end
 
 describe "Drill-down Shape consistency" do
     # --- (a) Primary-side changes reflected in the drill ---
@@ -243,43 +281,29 @@ describe "Drill-down Shape consistency" do
 
     # --- (c) Adding records IN the drilled shape ---
 
-    it "adding a record in drilled shape auto-populates filter values" do
-        # Measure the LIVE @matrix_userdata_rc (not a freshly-built Filter.apply),
-        # and route via adapter.cell_insert (the GUI path). This exercises what
-        # the user actually sees when they press "Add record" in the drilled
-        # Shape panel.
-        primary, hash = make_configured_shape
-        drilled = drill(primary)
-        live_rc = drilled.matrix_userdata_rc.not_nil!
-        size_before = live_rc.size[0]
-
-        adapter = drilled.matrix_adapter.not_nil!
-        begin
-            adapter.cell_insert({0, 0})
-        rescue ex
-            fail "cell_insert in drilled raised: #{ex.class} #{ex.message}\n#{ex.backtrace?.try(&.join("\n")) || "(no backtrace)"}"
+    # A record added in a drilled Shape is blank, as anywhere: each drill filter ticks its empty value, as a filter does
+    # for any record it would hide, and says so; Insert on a data cell clones that record into the drilled cell.
+    {"the Add record button" => {->(ui : EmbraceUI, s : ShapeState) { ui.click("mx_addr_#{s.id}") }, ["10", "50", ""]},
+     "Insert on a Rank cell" => {->(ui : EmbraceUI, s : ShapeState) { ui.focus_header_part(s, "5", 0); ui.press_in_grid(s, "Insert") }, ["10", "", "50"]},
+    }.each do |gesture, (add, amounts)|
+        it "adding a record in a drilled Shape through #{gesture} shows it blank, ticking each drill filter's empty value" do
+            ui, drilled = drilled_sales
+            add.call(ui, drilled)
+            ui.status.should end_with("Filter Region now also shows (empty), filter Product now also shows (empty), so the new record is visible")
+            ui.copied(drilled).lines.map { |line| line.split('\t')[1..].join('\t') }.should eq(amounts.map { |a| a.empty? ? "\t\t" : "north\twidget\t#{a}" })
+            ui.filter_boxes(drilled, "Region").should eq([{"(empty) (1)", true}, {"north (4)", true}, {"south (4)", false}])
+            ui.filter_boxes(drilled, "Product").should eq([{"(empty) (1)", true}, {"gadget (4)", false}, {"widget (4)", true}])
+            ui.saved_data.should eq(undrilled_sales { |u, s| add.call(u, s) })
         end
+    end
 
-        size_after = live_rc.size[0]
-        size_after.should be > size_before,
-            "new record added in drilled shape should land in the filter's visible set — live pivot size: before=#{size_before} after=#{size_after}"
-
-        # Verify the filter-column values were actually written in persistency.
-        # Find the newly-added record by set-diff against the ancestors snapshot.
-        region_val, product_val = drilled_filters(drilled, hash)
-        persistency = primary.persistency
-        table_lid = hash["Sales"].as(TableLID)
-        persistency.contexts.push(primary.context)
-        records_after = persistency.get_ancestors(persistency.get_value(MetaFieldLIDs::TableLastRecord, table_lid).as(FieldLID))
-        # The new record has matching Region and Product (if filters worked).
-        new_rec = records_after.find do |rec|
-            persistency.get_value(hash["Region"].as(FieldLID), rec) == region_val &&
-            persistency.get_value(hash["Product"].as(FieldLID), rec) == product_val &&
-            persistency.get_value(hash["Amount"].as(FieldLID), rec).nil?
-        end
-        new_rec.should_not be_nil,
-            "couldn't find a record matching filter values with no Amount (should be the newly-added one)"
-        persistency.contexts.pop
+    it "Insert on a data cell of a drilled Shape clones its record into the drilled cell, ticking nothing" do
+        ui, drilled = drilled_sales
+        before = {"Region", "Product"}.map { |f| ui.filter_boxes(drilled, f) }
+        ui.insert_record(drilled, 5, "Amount")
+        ui.status.should_not contain("now also shows")
+        ui.copied(drilled).lines.map { |line| line.split('\t')[1..].join('\t') }.should eq(["north\twidget\t10", "north\twidget\t50", "north\twidget\t50"])
+        {"Region", "Product"}.map { |f| ui.filter_boxes(drilled, f) }.should eq(before.map(&.map { |l, t| {l.sub(/\((\d+)\)/) { "(#{$1.to_i + (t ? 1 : 0)})" }, t} }))
     end
 
     it "Insert at a reference cell in drilled shape works (Allocations-style demo)" do
@@ -368,7 +392,7 @@ describe "Drill-down Shape consistency" do
         primary, hash = make_configured_shape  # Region=Row, Product=Col, Amount=Aggregate
         # Add a filter manually (mimicking Filter UI: user checks Region=north)
         region_col_idx = 1  # heuristic; adjust if make_configured_shape schema changes
-        primary.filter_add(region_col_idx, Set{"north".as(Cell)})
+        primary.filter_add(primary.column_id(region_col_idx), Set{"north".as(Cell)})
         adapter = primary.matrix_adapter.not_nil!
         rc = primary.matrix_userdata_rc.not_nil!
         size_before = rc.size[0]
@@ -453,7 +477,8 @@ describe "Drill-down Shape consistency" do
         dcells.size.should eq(2)
         d1 = primary.drill_from_cell(dcells[0]).not_nil!
         d2 = primary.drill_from_cell(dcells[1]).not_nil!
-        d1.filter_state.should_not eq(d2.filter_state)
+        primary.drill_from_cell(dcells[0]).not_nil!.filter_state.should eq(d1.filter_state) # States compare by filters...
+        d1.filter_state.should_not eq(d2.filter_state) # ... so two cells' drills differ in them
         d1.filter_clear!
         d2.filter_state.empty?.should be_false
     end

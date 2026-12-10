@@ -1,0 +1,4 @@
+# Groups that must compile by themselves (crymble-ui's tools/parallel-spec.sh type-checks each on every run).
+# The model specs: the pre-push gate compiles them as one binary with no App and no layer - code only that binary
+# leaves uninstantiated broke twice when only the joint split runs compiled them.
+spec/*.cr spec/table/*.cr

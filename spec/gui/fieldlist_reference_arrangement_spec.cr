@@ -1,7 +1,7 @@
 require "spec"
 require "../../spec/spec_helper"
 require "../../src/gui/embrace"
-require "../../src/debug-helper"
+require "../support/table_helpers"
 require "../../src/constants"
 require "crymble-ui/testing/test_renderer"
 require "./support/fixtures"
@@ -17,7 +17,7 @@ include Persistency
 # inherit an earlier hop's segments, so Work's path - and id - changed with Home's use (measured
 # 2026-09-25: id 5 -> 6, section Rows -> default).
 
-private alias FLC = Table::Lazy::Fieldlist::ColumnIndices
+private alias FLC = Table::Lazy::Pivot::FieldlistColumns
 
 # The Country node reached through `ref` (Home or Work): the Country after that reference's field
 # in tree order - picked by its reference, never by position among the Countries.

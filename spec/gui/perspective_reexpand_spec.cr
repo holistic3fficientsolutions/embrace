@@ -11,9 +11,11 @@ include Persistency
 # → only the Rank column shows, the rest of the body is blank. Root cause + unit guard live in
 # crymbleui (spec/rendering/matrix_viewport_stale_after_reexpand_spec.cr): a TreeNode collapse zeros
 # the matrix cells' bounds directly, and update_visible_cells' early-exit left them at 0×0 on re-expand
-# → the zero-size collect guard dropped the whole body. Asserted via the render-DISPOSITION oracle
-# (a dropped cell has a nil disposition), NOT pixels — the headless backend RETAINS pixels where a
-# real SFML RenderTexture goes blank, so a pixel assertion is a false green here.
+# → the zero-size collect guard dropped the whole body. On the texture path asserted via the
+# render-DISPOSITION oracle (a dropped cell has a nil disposition), not pixels — the headless backend
+# RETAINS a texture-path layer's pixels where a real SFML RenderTexture goes blank, so a pixel assertion is a
+# false green there. A VirtualMatrix's content layer repaints damage: it records no dispositions, and a dropped
+# cell's pixels are repainted as background (it left the record), so its pixels against a fresh render are the oracle.
 
 private def make_demo_app : EmbraceApp
   Fixtures.app(<<-EOT, open: "Allocations", title: "Shape")[0]
@@ -68,11 +70,17 @@ describe "Perspective survives collapse + re-expand of its section" do
     app.find(m_id).not_nil!.as(CrymbleUI::TreeNode).toggle # re-expand
     renderer.render_frame(app)
 
-    # The visible body cells (non-Rank) must have been PAINTED in the re-expand frame — a dropped cell
-    # has a nil disposition. Before the fix these were all nil (blank body, only Rank surviving).
+    # The visible body cells (non-Rank) must be PAINTED in the re-expand frame: the matrix shows what a fresh build
+    # of the same app shows. Before the fix they were dropped (a blank body, only Rank surviving).
     body = vm.active_cells.select { |k, _| k[1] >= 1 }.values
     body.should_not be_empty
-    painted = body.count { |cell| !renderer.widget_disposition(cell).nil? }
-    painted.should eq(body.size)
+    fresh = make_demo_app
+    fresh_renderer = CrymbleUI::Testing::TestRenderer.new(1200, 800)
+    fresh_renderer.settle_rendering(fresh)
+    at = vm.absolute_bounds # the matrix's own rect (a caret blinking elsewhere is not this spec's)
+    x, y, w, h = at.x.to_i, at.y.to_i, at.width.to_i, at.height.to_i
+    shown = renderer.backend.capture_region_pixels(x, y, w, h)
+    shown.uniq.size.should be > 2 # instrument: the rect shows a painted grid (cells, lines, text), not one fill
+    shown.zip(fresh_renderer.backend.capture_region_pixels(x, y, w, h)).count { |(a, b)| a != b }.should eq 0
   end
 end

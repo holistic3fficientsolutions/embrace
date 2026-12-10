@@ -1,3 +1,5 @@
+require "spec"
+require "../../spec/spec_helper"
 require "./support/embrace_ui"
 
 # A field just added is where the keyboard goes next: its cell in the first record, with the grid's cursor on it

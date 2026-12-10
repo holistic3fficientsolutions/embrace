@@ -34,16 +34,18 @@ end
 
 private record Site, file : String, name : String
 
-# The source with its `{% if/unless/elsif/else %}` tag lines and the `{% end %}` closing them removed, so both
-# branches parse as code; a `{% for %}` and its end stay (its body is a template, not code).
+# The source with its macro if / unless / elsif / else tag lines and the end tags closing them removed, so both
+# branches parse as code; a for tag and its end stay (its body is a template, not code). A tag's opening is matched
+# as `[{]%`: written with a backslash, the spec clock tripwire's reader (crymble-ui's tools/ci_coverage.cr) takes it
+# for a tag that never closes, and these lines name none in full for the same reason.
 private def parseable(source : String) : String
     open = [] of Symbol
     source.lines.map do |line|
         case line.strip
-        when /\A\{%-?\s*(if|unless)\b(?:(?!%\}).)*%\}\z/   then open << :if; ""  # a tag alone on its line
-        when /\A\{%-?\s*for\b(?:(?!%\}).)*%\}\z/           then open << :for; line
-        when /\A\{%-?\s*(elsif\b(?:(?!%\}).)*|else\s*-?)%\}\z/ then ""
-        when /\A\{%-?\s*end\s*-?%\}\z/                then open.pop? == :for ? line : ""
+        when /\A[{]%-?\s*(if|unless)\b(?:(?!%\}).)*%\}\z/   then open << :if; ""  # a tag alone on its line
+        when /\A[{]%-?\s*for\b(?:(?!%\}).)*%\}\z/           then open << :for; line
+        when /\A[{]%-?\s*(elsif\b(?:(?!%\}).)*|else\s*-?)%\}\z/ then ""
+        when /\A[{]%-?\s*end\s*-?%\}\z/                then open.pop? == :for ? line : ""
         else                                               line
         end
     end.join('\n')

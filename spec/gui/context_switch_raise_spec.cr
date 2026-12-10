@@ -1,3 +1,5 @@
+require "spec"
+require "../../spec/spec_helper"
 require "./support/embrace_ui"
 
 # An action the data refuses leaves the context stack as it found it. Associating fields under a classification field

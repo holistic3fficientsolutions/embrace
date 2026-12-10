@@ -1,3 +1,5 @@
+require "spec"
+require "../../spec/spec_helper"
 require "./support/embrace_ui"
 
 # PASTING INTO AN OPEN CELL EDITOR. A spreadsheet puts one copied cell on the clipboard in its TSV encoding -

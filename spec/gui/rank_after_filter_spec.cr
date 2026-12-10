@@ -1,7 +1,7 @@
 require "spec"
 require "../../spec/spec_helper"
 require "../../src/gui/embrace"
-require "../../src/debug-helper"
+require "../support/table_helpers"
 require "../../src/constants"
 require "crymble-ui/testing/test_renderer"
 require "./support/fixtures"
@@ -138,14 +138,14 @@ private def apply_projects_minus_curiosity(app : EmbraceApp, renderer : CrymbleU
     renderer.settle_rendering(app)
 
     # Step 1: click the "Project" button in the "Add filter" row.
-    filter_add_id = "filter_add_#{project_col}_#{shape.id}"
+    filter_add_id = "filter_add_#{shape.column_id(project_col)}_#{shape.id}"
     Fixtures.click(app, filter_add_id)
     renderer.settle_rendering(app)
 
     # Step 2: focus the search input and type "c" one character at a time
     # through the focus manager — each char triggers its own rebuild, exactly
     # as typing does in the real GUI.
-    search_id = "filter_search_#{project_col}_#{shape.id}"
+    search_id = "filter_search_#{shape.column_id(project_col)}_#{shape.id}"
     search_widget = app.find(search_id) || raise "search input '#{search_id}' not found"
     bounds = search_widget.absolute_bounds
     app.handle_mouse_down(CrymbleUI::Vec2.new(bounds.x + 5, bounds.y + bounds.height / 2))
@@ -161,7 +161,7 @@ private def apply_projects_minus_curiosity(app : EmbraceApp, renderer : CrymbleU
         v.is_a?(ReferenceCell) ? v.value.to_s.includes?("Curiosity") : v.to_s.includes?("Curiosity")
     end
     raise "Curiosity value not found" if curiosity.nil?
-    curiosity_id = "filter_value_#{project_col}_#{curiosity.hash}_#{shape.id}"
+    curiosity_id = "filter_value_#{shape.column_id(project_col)}_#{curiosity.hash}_#{shape.id}"
     Fixtures.click(app, curiosity_id)
     renderer.settle_rendering(app)
 end
@@ -172,14 +172,16 @@ describe "Amanita Rank cell after filter deselect" do
     # viewport barely fits 13 rows and deselecting Curiosity (14 records →
     # 1-row overflow) requires scrolling, triggering the cache bug.
     around_all do |example|
-        ENV["EMBRACE_SHAPE_PANEL_WIDTH"] = "680"
-        ENV["EMBRACE_SHAPE_PANEL_HEIGHT"] = "550"
+        saved_panel_size = EmbraceApp.shape_panel_size
+        EmbraceApp.shape_panel_size = {680.0, 550.0}
         # FocusManager is normally initialized by SfmlRenderer; TestRenderer
         # doesn't, so typed text input via Widget.focus_manager would crash.
         CrymbleUI::Widget.focus_manager = CrymbleUI::FocusManager.new
-        example.run
-        ENV.delete("EMBRACE_SHAPE_PANEL_WIDTH")
-        ENV.delete("EMBRACE_SHAPE_PANEL_HEIGHT")
+        begin
+            example.run
+        ensure
+            EmbraceApp.shape_panel_size = saved_panel_size
+        end
     end
 
     it "(a) adapter returns a non-nil Rank value for every visible row" do
@@ -221,9 +223,9 @@ describe "Amanita Rank cell after filter deselect" do
         app, _lid = make_demo_app
         renderer = CrymbleUI::Testing::TestRenderer.new(1200, 800)
         renderer.settle_rendering(app)
-        # Pre-populate widget_backend cache by scrolling up/down BEFORE filter.
-        # This ensures cells have wb that then gets invalidated by filter change —
-        # matches the real GUI state where user has been looking around before filtering.
+        # Scroll down and back up BEFORE the filter, so the sticky band's buffer and its damage record already hold
+        # painted rank cells that the filter change then invalidates - the real GUI state where the user has been
+        # looking around before filtering.
         scroll_perspective_down(app, 3)
         renderer.settle_rendering(app)
         scroll_perspective_up(app, 3)
@@ -235,10 +237,9 @@ describe "Amanita Rank cell after filter deselect" do
         {% end %}
         apply_projects_minus_curiosity(app, renderer)
         renderer.settle_rendering(app)
-        # Tiny sub-pixel scroll ticks: trigger blit-plan fast path between
-        # row-materialization events. With small deltas, many consecutive
-        # frames hit the early-exit path where sticky_cells_can_use_blit_plan?
-        # is the sole compositing decision.
+        # Tiny sub-pixel scroll ticks between row-materialization events: many
+        # consecutive frames hit update_visible_cells' early-exit path, where the
+        # sticky pass alone places the rank cells.
         30.times do
             scroll_perspective_down(app, 1, delta: -0.2)
             renderer.settle_rendering(app)
@@ -252,18 +253,18 @@ describe "Amanita Rank cell after filter deselect" do
             renderer.settle_rendering(app)
         end
 
-        # Structural invariant: compute_sticky_blit_plans records a cv
-        # LayoutCache failure whenever any active sticky cell's widget.bounds
-        # diverges from its canonical scroll-derived position. This catches
-        # the "stale widget.bounds → widget renders at wrong/off-screen
-        # coordinates" class at its source — one frame after the offending
-        # layout, identically in headless and real GUI.
+        # Structural invariant: the sticky pass (reposition_sticky_cells) records a cv
+        # LayoutCache failure whenever an active sticky cell's widget.bounds
+        # diverges from its canonical scroll-derived position where nothing but the
+        # pass may have moved it. This catches the "stale widget.bounds → widget
+        # renders at wrong/off-screen coordinates" class at its source,
+        # identically in headless and real GUI. Its positive control is below.
         {% if flag?(:cache_validation) %}
             layout_failures = CrymbleUI::CacheValidation.failures.select do |f|
                 f.cache_level == CrymbleUI::CacheValidation::CacheLevel::LayoutCache
             end
             layout_failures.empty?.should be_true,
-                "stale widget.bounds in active_cells over #{layout_failures.size} frame(s); see /tmp/embrace_cv_trace.log for per-cell diff. Example: #{layout_failures.first?.inspect}"
+                "stale widget.bounds in active_cells over #{layout_failures.size} frame(s). Example: #{layout_failures.first?.inspect}"
         {% end %}
 
         shape = app.shapes.first
@@ -302,4 +303,33 @@ describe "Amanita Rank cell after filter deselect" do
         rows_missing_ink.empty?.should be_true,
             "rank rows with no ink (blank): #{rows_missing_ink.inspect}"
     end
+
+    {% if flag?(:cache_validation) %}
+        # The positive control of (c)'s invariant: one rank cell's bounds moved behind the sticky pass's back (a
+        # stale writer), the scroll unchanged; the cell then marked in place, so the band's next frame runs the pass -
+        # which must record the stale cell as a LayoutCache failure before it places the cell again.
+        it "(c) control: the sticky-bounds invariant flags a rank cell moved behind the sticky pass" do
+            app, _lid = make_demo_app
+            renderer = CrymbleUI::Testing::TestRenderer.new(1200, 800)
+            renderer.settle_rendering(app)
+            scroll_perspective_down(app, 3)
+            renderer.settle_rendering(app)
+            CrymbleUI::CacheValidation.enable_all
+            CrymbleUI::CacheValidation.suite_gate = false # the failure is the point
+            CrymbleUI::CacheValidation.clear_failures!
+
+            vm = app.shapes.first.matrix_adapter.not_nil!.virtual_matrix.not_nil!
+            key, cell = vm.active_cells.find { |k, _| k[1] == 0 && k[0] > 0 }.not_nil!
+            b = cell.bounds
+            cell.bounds = CrymbleUI::Rect.new(b.x, b.y + 37.0, b.width, b.height) # stale: the pass did not put it there
+            cell.mark_needs_render
+            renderer.settle_rendering(app)
+
+            layout_failures = CrymbleUI::CacheValidation.failures.select do |f|
+                f.cache_level == CrymbleUI::CacheValidation::CacheLevel::LayoutCache
+            end
+            layout_failures.size.should be > 0, "the sticky-bounds invariant recorded nothing for rank cell #{key} moved 37 px behind the sticky pass"
+            CrymbleUI::CacheValidation.clear_failures!
+        end
+    {% end %}
 end

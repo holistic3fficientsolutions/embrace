@@ -1,3 +1,5 @@
+require "spec"
+require "../../spec/spec_helper"
 require "./support/embrace_ui"
 
 # DROPPING ON A HEADER OF A SCROLLED PIVOT: a pivot's group headers are sticky - the grid holds them still

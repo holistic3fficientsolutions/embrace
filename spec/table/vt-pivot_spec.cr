@@ -1228,12 +1228,22 @@ describe Table::Lazy::Pivot do
             ["2-flr2"          , NilDeadArea, NilRecord, NilRecord, "3-flrow", NilDeadArea, NilRecord, NilRecord, "4-flagg", nil        , nil , nil ],
             ["2-flr2"          , NilRecord  , NilRecord, NilRecord, nil      , NilRecord  , NilRecord, NilRecord, nil      , nil        , nil , nil ]
         ])
-        expect_raises(ConditionsNotMet) do
-            hier_pivot_table.hyperplane_add(0, [4,4]) # Adding not possible, cannot properly assign clusters; ignoring command (ConditionsNotMet)
+        # [4,4]: an empty slot whose clusters name a value of a record reached through a reference that does not exist -
+        # refused with the store's own reason, and nothing written (no record left behind)
+        counts = ->{ ["fieldlist", "flclasses", "flrows", "flcols"].map { |t| persistency.get_record_lids(hash[t].as(TableLID)).size } }
+        before, table = counts.call, ref2rankvalue(hier_pivot_table.to_a2)
+        expect_raises(ConditionsNotMet, /record that does not exist/) do
+            hier_pivot_table.hyperplane_add(0, [4,4])
         end
-        expect_raises(ConditionsNotMet) do
-            hier_pivot_table.hyperplane_add(0, [4,8]) # Adding not possible, cannot properly assign clusters; ignoring command (ConditionsNotMet)
-        end
+        counts.call.should eq(before)
+        ref2rankvalue(hier_pivot_table.to_a2).should eq(table)
+        # [4,8]: the empty slot of the flcol group under flr1 (flcol is flr1/flc2), no fieldlist record there yet: a new
+        # fieldlist record of class flcol, its flasc and flhier empty; no other table gains a record
+        hier_pivot_table.hyperplane_add(0, [4,8])
+        counts.call.should eq([before[0] + 1] + before[1..])
+        added = persistency.get_record_lids(hash["fieldlist"].as(TableLID)).last
+        persistency.get_value(hash["flclass"].as(FieldLID), added).should eq(persistency.get_record_lids(hash["flclasses"].as(TableLID))[1])
+        {"flasc", "flhier"}.each { |f| persistency.get_value(hash[f].as(FieldLID), added).should be_nil }
     end
     it "hunting bugs #2" do
         persistency = Persistency::Default.new

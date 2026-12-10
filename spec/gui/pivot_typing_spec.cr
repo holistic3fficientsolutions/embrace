@@ -1,3 +1,5 @@
+require "spec"
+require "../../spec/spec_helper"
 require "./support/embrace_ui"
 
 # Typing into an empty pivot intersection makes a record there with the value - the cell a user typed into, whichever
@@ -64,7 +66,7 @@ describe "typing into an empty pivot intersection" do
     it "says why when the data refuses the value: text typed into a reference column" do
         ui, shape = senders_by_receivers
         ui.type_into_pivot_cell(shape, ["b1", "Bob"], "public", "x")
-        ui.status.should contain("Can only assign Reference to Reference") # in the status bar, as other refusals are
+        ui.status.should contain("A reference cell takes a record picked from its list, not a value") # in the status bar, as other refusals are
         ui.pivot_text(shape, ["b1", "Bob"], field: "feedback").should eq("") # nothing made
     end
 end

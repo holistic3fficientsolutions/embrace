@@ -57,7 +57,7 @@ class EmbraceApp < CrymbleUI::App
                 # Prefill = the RAW stored name (an un-named table prefills an EMPTY box, not the
                 # "(unnamed)" placeholder the menu label shows).
                 raw = shape.persistency.with_context(shape.context) { shape.persistency.get_value(MetaFieldLIDs::Names, table_lid) }
-                dialog = Dialogs::Renamer.new("Rename table", raw.is_a?(String) ? raw : "") do |name|
+                dialog = Dialogs::Creator.new("Rename table", prefill: raw.is_a?(String) ? raw : "") do |name|
                     shape.persistency.with_context(shape.context) do
                         shape.persistency.set_value(MetaFieldLIDs::Names, table_lid, name)
                     end
@@ -114,9 +114,9 @@ class EmbraceApp < CrymbleUI::App
         table_name = shape.persistency.with_context(shape.context) { shape.persistency.display_name(table_lid) }
         items = [
             CtxItem.new("rename_field", "Rename field '#{field_name}'...", nil, true, ->() {
-                # Prefill = the RAW stored name (see the table renamer above).
+                # Prefill = the RAW stored name (see the table's rename above).
                 raw = shape.persistency.with_context(shape.context) { shape.persistency.get_value(MetaFieldLIDs::Names, field_lid) }
-                dialog = Dialogs::Renamer.new("Rename field", raw.is_a?(String) ? raw : "") do |name|
+                dialog = Dialogs::Creator.new("Rename field", prefill: raw.is_a?(String) ? raw : "") do |name|
                     shape.persistency.with_context(shape.context) do
                         shape.persistency.set_value(MetaFieldLIDs::Names, field_lid, name)
                     end
@@ -138,8 +138,8 @@ class EmbraceApp < CrymbleUI::App
             }),
             CtxItem.new("factor_out", "Factor out reference / link...", nil, !is_reference, ->() {
                 dialog = Dialogs::FactorOut.new("Factoring out / linking '#{field_name}'", shape.persistency, shape.context, field_lid) do |target_table_lid, target_field_lid|
-                    # The dialog waits, so its field may have gone or been factored out since. Its target cannot: a
-                    # target deleted or made a reference meanwhile drops out of the dialog's pickers, and Ok is disabled.
+                    # The dialog waits, so its field may have gone or been factored out since. Its target cannot: one deleted
+                    # or made a reference meanwhile leaves the pickers, so Ok is greyed and accept does nothing.
                     what = "Field '#{field_name}' of '#{table_name}'"
                     next unless still_there?(shape, what, "nothing was factored out") { shape.persistency.get_table_lid(field_lid) == table_lid }
                     next unless still_there?(shape, what, "nothing was factored out", gone: "is a reference now") {

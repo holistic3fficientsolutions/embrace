@@ -2,7 +2,7 @@ require "spec"
 require "file_utils"
 require "../../spec/spec_helper"
 require "../../src/gui/embrace"
-require "../../src/debug-helper"
+require "../support/table_helpers"
 require "../../src/constants"
 require "crymble-ui/testing/test_renderer"
 
@@ -125,9 +125,9 @@ describe Recovery do
 
     it "never overwrites a copy: a name taken gets a number" do
         app = unsaved_app
-        now = Time.local(2026, 10, 3, 9, 15, 0)
-        first = app.write_recovery_copy(now).not_nil!
-        second = app.write_recovery_copy(now).not_nil!
+        app.wall_clock = -> { Time.local(2026, 10, 3, 9, 15, 0) }
+        first = app.write_recovery_copy.not_nil!
+        second = app.write_recovery_copy.not_nil!
         File.basename(first).should eq("untitled 2026-10-03 09-15-00.embrace")
         File.basename(second).should eq("untitled 2026-10-03 09-15-00 2.embrace")
     end

@@ -6,16 +6,18 @@
 # since: live_cut! compares the Shape's stamp (ShapeState#cut_stamp) and ends a stale cut. Every use goes
 # through it - the marker restored at each build, and the paste, which can run in the same input batch as a
 # non-structural write, before that write's rebuild (such a rebuild does not hold the input back).
-# Besides a change of the data or of the Shape's perspective, the cut ends on the paste, on the first thing
-# typed or pasted into another cell (its editor, or a reference cell's list), on Escape when nothing else
-# takes it, and when its Shape closes.
+# Besides a change to anything its Shape reads (the stamp's version is the pivot's content token, which moves
+# exactly then - a write its Shape does not read, on a commit it does not see, or to an Unused field leaves it)
+# or of the Shape's perspective, the cut ends on the paste, on the first thing typed or pasted into another
+# cell (its editor, or a reference cell's list), on Escape when nothing else takes it, and when its Shape closes.
 
 class EmbraceApp < CrymbleUI::App
     # The Shape and the (top-left) cell a pending cut marks, and what its grid showed then.
     private record PendingCut, shape_id : String, cell : {Int32, Int32}, stamp : ShapeState::CutStamp
 
     NOTHING_TO_PASTE = "Nothing to paste - a cell cut with Ctrl+X ends on paste, Escape, typing into another " \
-                       "cell, or any change of the data or the Shape's perspective"
+                       "cell, a change to anything its Shape shows or uses, a new record, field or commit, or a " \
+                       "change of the Shape's perspective"
 
     @cut : PendingCut? = nil
 
@@ -71,17 +73,19 @@ class EmbraceApp < CrymbleUI::App
 
     # Close the Shape - its cut ends first, while the Shape still finds its grid. (A cut that outlived its
     # Shape would do no harm - cut_shape finds only open Shapes, and the stamp holds the old pivot - but it
-    # would hold that pivot's data until the next cut.)
+    # would hold that pivot's data until the next cut.) The rest of its app-side state goes with it.
     private def close_shape(shape : ShapeState) : Nil
         cancel_cut if @cut.try(&.shape_id) == shape.id
+        forget_shape(shape)
         shape.close
         @shapes.reject! { |s| !s.open }
         request_rebuild
     end
 
-    # Drop every Shape (a new or loaded document) - and with them any cut, for the same reason.
+    # Drop every Shape (a new or loaded document) - and with them any cut, for the same reason, and their state.
     private def clear_shapes : Nil
         cancel_cut
+        @shapes.each { |s| forget_shape(s) }
         @shapes.clear
     end
 

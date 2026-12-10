@@ -3,8 +3,32 @@ require "../../spec/spec_helper"
 require "../../src/table/lazy"
 require "../../src/table/pivot"
 require "../../src/global"
+require "crymble-ui/testing/perf_counters"
 
 include Table # in order to be able to test protected methods
+
+# Counts the Hash lookups a Hierarchic pivot's cell reads must not make: by a sub-table (its offsets, keyed by object -
+# so by address) and by {row, col} for a child tree. Decided per instantiation at compile time, so every other Hash in
+# the binary keeps the plain previous_def. Exactly patch.cr's signatures: a typed `key : K` would be a second overload.
+module PivotLookups
+    class_property count = 0
+end
+
+class Hash(K, V)
+    def [](key)
+        {% if K.stringify.starts_with?("Table::Lazy::Base") || (K.stringify == "Tuple(Int32, Int32)" && V.stringify.starts_with?("RootedTree(")) %}
+            PivotLookups.count += 1
+        {% end %}
+        previous_def
+    end
+
+    def []?(key)
+        {% if K.stringify.starts_with?("Table::Lazy::Base") || (K.stringify == "Tuple(Int32, Int32)" && V.stringify.starts_with?("RootedTree(")) %}
+            PivotLookups.count += 1
+        {% end %}
+        previous_def
+    end
+end
 
 struct SimpleBaseCell
     def <=>(other : SimpleBaseCell)
@@ -280,6 +304,64 @@ describe Table::Lazy::Pivot do
         hier_pivot_table = Table::Lazy::Pivot::Hierarchic(MyBaseCell,MyBaseCell,FieldlistCell).new(raw_table, fieldlist_table)
         hier_pivot_table.to_a.should eq(["#1"] of MyBaseCell)
     end
+    # A CELL READ LOOKS NOTHING UP BY OBJECT. Row at level 0, Column at levels 0 and 1: the level-1 Simples have column
+    # headers only, south's is narrower than north's (padding), and south has no Q2 (an empty intersection). The cell
+    # that tells a per-axis child lookup from a flat index: [3, 2] - a PADDED column in the last column-header row of
+    # south's level-1 Simple (row ch-1, col w); a flat index (ch-1)*w + w = ch*w would read the intersection's Aggregate
+    # there (3), it is padding (nil). Values, boxes, header infos and the scroll order are today's.
+    it "reads, bounds and moves its cells with no lookup by sub-table or by child index - results unchanged" do
+        raw_table = Helper(BaseCell).string2table(4, <<-EOT)
+            north widget Q1 1
+            north gadget Q1 2
+            south widget Q1 3
+            north widget Q2 4
+        EOT
+        indexed_table = Table::Lazy::Raw::Indexed.new(raw_table, 1)
+        # col_index    pivot_class       level  rowcol_sort_asc
+        fieldlist_table = Helper(FieldlistCell).array2table(4, [
+            1, Table::Lazy::Pivot::Classes::Row.value      , 0, true,
+            3, Table::Lazy::Pivot::Classes::Column.value   , 0, true,
+            2, Table::Lazy::Pivot::Classes::Column.value   , 1, true,
+            4, Table::Lazy::Pivot::Classes::Aggregate.value, 0, false])
+        fieldlist_table = Table::Lazy::Raw::Indexed.new(fieldlist_table, 1)
+        pivot = Table::Lazy::Pivot::Hierarchic(BaseCell,BaseCell,FieldlistCell).new(indexed_table, fieldlist_table)
+        pivot.size.should eq([5, 4]) # built here: the counted reads below are reads only
+        PivotLookups.count = 0
+        h, w = pivot.size
+        values = (0...h).map { |r| (0...w).map { |c| pivot[[r, c]]? } }
+        boxes = (0...h).map { |r| (0...w).map { |c| pivot.get_bounding_box([r, c]) } }
+        infos = (0...h).map { |r| (0...w).map { |c| pivot.get_header_info([r, c]) } }
+        order = pivot.get_scrollorder
+        PivotLookups.count.should eq(0)
+        values.should eq([
+            [NilDeadArea, "Q1",     "Q1",     "Q2"    ],
+            ["north",     "gadget", "widget", "widget"],
+            ["north",     2,        1,        4       ],
+            ["south",     "widget", nil,      nil     ], # [3, 2]: padding
+            ["south",     3,        nil,      nil     ]])
+        boxes.should eq([
+            [{[0, 0], [0, 0]}, {[0, 1], [0, 2]}, {[0, 1], [0, 2]}, {[0, 3], [0, 3]}],
+            [{[1, 0], [2, 0]}, {[1, 1], [1, 1]}, {[1, 2], [1, 2]}, {[1, 3], [1, 3]}],
+            [{[1, 0], [2, 0]}, {[2, 1], [2, 1]}, {[2, 2], [2, 2]}, {[2, 3], [2, 3]}],
+            [{[3, 0], [4, 0]}, {[3, 1], [3, 1]}, {[3, 2], [4, 2]}, {[3, 3], [4, 3]}],
+            [{[3, 0], [4, 0]}, {[4, 1], [4, 1]}, {[3, 2], [4, 2]}, {[3, 3], [4, 3]}]])
+        infos.should eq([
+            [nil,        {false, 0}, {false, 0}, {false, 0}],
+            [{true, 0},  {false, 1}, {false, 1}, {false, 1}],
+            [{true, 0},  nil,        nil,        nil       ],
+            [{true, 0},  {false, 1}, nil,        nil       ],
+            [{true, 0},  nil,        nil,        nil       ]])
+        order.should eq({[2, 1, 4, 3, 0], [1, 2, 3, 0]})
+        PivotLookups.count = 0
+        pivot.hyperplane_move(0, [2,1], [2,2]).should eq([2, 1]) # a write: its index mapping and the rebuild after it
+        PivotLookups.count.should eq(0)
+        pivot.to_a2.should eq([
+            [NilDeadArea, "Q1",     "Q2"    ],
+            ["north",     "widget", "widget"],
+            ["north",     "#2/Σ3",  4       ],
+            ["south",     "widget", nil     ],
+            ["south",     3,        nil     ]])
+    end
     it "simple padding test" do
         raw_table = Helper(BaseCell).string2table(2, <<-EOT)
             a1 v1
@@ -427,10 +509,6 @@ describe Table::Lazy::Pivot do
             ["r1b"      , "r2a"      , "a3d", NilDeadArea, nil  , nil        , "r2b"      , "a3g", NilDeadArea],
             ["r1b"      , "r2b"      , nil  , nil        , "#2" , "#2"       , nil        , nil  , nil        ],
             ["r1b"      , "r2b"      , nil  , nil        , "#2" , NilDeadArea, nil        , nil  , nil        ]])
-
-        # testing siblings
-        hier_pivot_table.get_siblings([0,2]).should eq(%w(c1a c1b))
-        hier_pivot_table.get_siblings([4,1]).should eq(%w(r2a r2b))
 
         # testing behaviour of Hierarchic#get_table
         indices = [] of Index
@@ -803,6 +881,49 @@ describe Table::Lazy::Pivot do
             end
         end
         coverage.flatten.map {|el| (el*100).to_i}.uniq.should eq([100]) # 3. no gaps, no illegal overlaps
+    end
+end
+
+
+# What a rebuild asks the GC for (the counter needs no perf_event). Every leaf is an Aggregate over the reduced columns
+# of its rows: what is the same for every leaf - which columns stay, where the aggregates land among them - is
+# worked out once per rebuild, not once per leaf; and the intersection cells are told from the header cells by the
+# header sizes, read once per sub-table. Two layouts: one record per row (Rank a row, the rest aggregates), and two
+# row levels (Simples inside, leaves below them).
+private def rebuild_bytes(nested : Bool) : Int64
+    rows = (1..500).map { |i| "a#{i % 7} b#{i} c#{i} d#{i}" }.join("\n")
+    raw = Helper(BaseCell).string2table(4, rows)
+    indexed = Table::Lazy::Raw::Indexed.new(raw, 1) # column 0: the rank
+    rows_at = nested ? [{1, 0}, {0, 1}] : [{0, 0}] # {column, level}: the groups of a, then each rank inside
+    rowcols = rows_at.map { |col, level| [col, Table::Lazy::Pivot::Classes::Row.value, level, true] }.flatten
+    aggregates = (rows_at.size..4).map { |col| [col, Table::Lazy::Pivot::Classes::Aggregate.value, 0, false] }.flatten
+    fieldlist = Table::Lazy::Raw::Indexed.new(Helper(FieldlistCell).array2table(4, rowcols + aggregates), 1)
+    pivot = Table::Lazy::Pivot::Hierarchic(BaseCell, BaseCell, FieldlistCell).new(indexed, fieldlist)
+    pivot.size # built
+    raw[[0, 3]] = "written" # the parent moves: the next read rebuilds
+    bytes = 0_i64
+    CrymbleUI.on_gui_thread do # pinned: the counters refuse a fiber the runtime may move
+        counters = CrymbleUI::Testing::PerfCounters.open
+        bytes = counters.measure { pivot.size }.gc_bytes
+        counters.close
+    end
+    puts "    [pivot rebuild, nested #{nested}] #{bytes} bytes" if ENV["SPEC_VERBOSE"]?
+    bytes
+end
+
+# The bounds (a spec build, 2026-11-05), each between the two measured: one record per row 2,261,101 bytes - before
+# (the leaves' projection worked out per leaf, an index table per rebuild, a Hash a row) 2,976,213; two row levels
+# 3,095,268, before 4,024,824
+private REBUILD_BYTES_FLAT = 2_600_000
+private REBUILD_BYTES_NESTED = 3_500_000
+
+describe "a Hierarchic pivot's rebuild" do
+    it "asks at most #{REBUILD_BYTES_FLAT} bytes for 500 records, one a row" do
+        rebuild_bytes(nested: false).should be <= REBUILD_BYTES_FLAT
+    end
+
+    it "asks at most #{REBUILD_BYTES_NESTED} bytes for 500 records in two row levels" do
+        rebuild_bytes(nested: true).should be <= REBUILD_BYTES_NESTED
     end
 end
 
