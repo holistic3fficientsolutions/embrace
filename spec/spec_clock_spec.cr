@@ -18,7 +18,9 @@ private struct ShardTargets
 end
 
 describe "embrace's spec clock" do
-  root = File.expand_path("..", __DIR__)
+  # In "/" form: on Windows a native root has backslashes, which Dir.glob reads as escapes - the glob below matched
+  # nothing there (Windows CI, v2.7.0: `spec_only` empty, caught by its instrument).
+  root = Path[File.expand_path("..", __DIR__)].to_posix.to_s
 
   it "reads every file only the specs compile" do
     compiled, unresolved = SpecClock.compiled(root)
