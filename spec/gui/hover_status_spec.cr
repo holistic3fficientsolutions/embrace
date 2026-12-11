@@ -146,14 +146,20 @@ describe "the status bar under a resting mouse" do
 
     # A file dialog's list of files (a grid too) lying over the Shape's grid hides it there: the status bar stays
     # empty - no cell of the Shape's grid behind the list, and nothing of the list.
+    #
+    # The mouse rests on a point of the first entry's name that a cell of the Shape's grid lies behind - not on the
+    # entry's centre: both grids space their rows alike, so where the list's rows fall against the Shape's rows is
+    # fixed by the dialog's layout, and a row more above the list (Windows lists its drives there) can put the
+    # centre of every entry into the gap between two of the Shape's rows.
     it "the mouse on a file dialog's list lying over the grid: the status bar names no cell of the grid behind it" do
         ui = EmbraceUI.tables(MANY_PEOPLE)
         shape = ui.shape("People")
         ui.menu(:file_load)
         ui.dialog(:load) do |d|
-            ui.hover_grid_cell(d.part(:files), 1, 0) # the first entry's name
-            entry = ui.find(d.part(:files)).as(CrymbleUI::VirtualMatrix).widget_showing({1, 0}).not_nil!
-            draws_cell_at?(ui, shape, entry.viewport_bounds.center).should be_true # precondition
+            entry = ui.find(d.part(:files)).as(CrymbleUI::VirtualMatrix).widget_showing({1, 0}).not_nil! # the first entry's name
+            at = point_over_a_cell(ui, shape, entry.viewport_bounds)
+            ui.hover_grid_cell(d.part(:files), 1, 0, at: at) # refused if anything lay over the list there
+            draws_cell_at?(ui, shape, at).should be_true # precondition
             ui.status.should eq("")
         end
     end
@@ -207,6 +213,14 @@ end
 # Whether the Shape's grid draws a cell at this point - behind whatever lies over it there.
 private def draws_cell_at?(ui : EmbraceUI, shape : ShapeState, at : CrymbleUI::Vec2) : Bool
     ui.find(ui.grid(shape)).as(CrymbleUI::VirtualMatrix).active_cells.any? { |_, drawn| drawn.viewport_bounds.contains_point(at) }
+end
+
+# A point of `area` that a cell of the Shape's grid is drawn at, inside the grid's own bounds: the centre of the largest overlap of the area with
+# one of the grid's cells. Raises when the grid draws no cell under any of the area.
+private def point_over_a_cell(ui : EmbraceUI, shape : ShapeState, area : CrymbleUI::Rect) : CrymbleUI::Vec2
+    grid = ui.find(ui.grid(shape)).as(CrymbleUI::VirtualMatrix)
+    overlaps = grid.active_cells.values.compact_map { |cell| cell.viewport_bounds.intersection(area).try(&.intersection(grid.viewport_bounds)) }
+    overlaps.max_by? { |o| o.width * o.height }.try(&.center) || raise "the Shape's grid draws no cell under #{area}"
 end
 
 # A status message shows for 5 seconds, counting down; afterwards it is gone.

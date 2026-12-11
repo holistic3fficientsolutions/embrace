@@ -464,20 +464,24 @@ class EmbraceUI
     end
 
     # Rest the mouse, as hover_cell does, on the cell (row, col) of a grid that is not a Shape's - a dialog's file
-    # list: d.part(:files).
-    def hover_grid_cell(grid_id : String, row : Int32, col : Int32) : Nil
-        rest_on(grid_id, {row, col}, "grid \"#{grid_id}\"")
+    # list: d.part(:files). At the cell's centre, or at `at`, a point the cell's widget covers.
+    def hover_grid_cell(grid_id : String, row : Int32, col : Int32, at : CrymbleUI::Vec2? = nil) : Nil
+        rest_on(grid_id, {row, col}, "grid \"#{grid_id}\"", at)
     end
 
-    private def rest_on(grid_id : String, rc : {Int32, Int32}, what : String) : Nil
+    private def rest_on(grid_id : String, rc : {Int32, Int32}, what : String, at : CrymbleUI::Vec2? = nil) : Nil
         vm = find(grid_id).as(CrymbleUI::VirtualMatrix)
         shown = vm.widget_showing(rc) || raise ArgumentError.new("#{what} does not show cell #{rc[0]},#{rc[1]}")
-        at = shown.viewport_bounds.center
+        bounds = shown.viewport_bounds
+        if at && !bounds.contains_point(at)
+            raise ArgumentError.new("#{at} lies outside cell #{rc[0]},#{rc[1]} of #{what} (#{bounds})")
+        end
+        at ||= bounds.center
         node = @app.root.try(&.hit_test(at))
         while node && !node.same?(vm)
             node = node.parent
         end
-        raise ArgumentError.new("cell #{rc[0]},#{rc[1]} of #{what} is covered at its centre") unless node
+        raise ArgumentError.new("cell #{rc[0]},#{rc[1]} of #{what} is covered at #{at}") unless node
         @pointer = at
         @app.update_hover(at)
         @ui.settle
